@@ -68,3 +68,5 @@ This open-source repository contains **only the client-side CLI and stdio MCP ad
 ## License
 
 [MIT](./LICENSE) — Copyright (c) 2026 OND Inc.
+
+<!-- mcp-name: io.github.ondinc/pangea-mcp -->
