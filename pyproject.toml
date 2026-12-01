@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pangea-mcp"
+version = "0.1.0"
+description = "Official MCP server and CLI client for Pangea"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+  { name = "OND Inc.", email = "info@ond-inc.com" },
+]
+keywords = ["mcp", "model-context-protocol", "pangea", "paas", "deployment", "kubernetes"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+dependencies = ["PyYAML>=6.0,<7"]
+
+[project.urls]
+Homepage = "https://pangea.host"
+Repository = "https://github.com/ondinc/pangea-mcp"
+Documentation = "https://pangea.host/docs"
+
+[project.scripts]
+pangea-mcp = "pangea.mcp_entry:main"
+pangea = "pangea.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pangea"]

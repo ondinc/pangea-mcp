@@ -1,0 +1,135 @@
+"""Offline unit and stdio protocol tests for the open-source Pangea MCP client."""
+
+from __future__ import annotations
+
+import importlib
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from pangea import cli, doctor, mcp_entry, mcp_server  # noqa: E402
+from pangea.config import Fault  # noqa: E402
+from pangea.generic_http import validate_config  # noqa: E402
+from pangea.self_aliases import validate_slug  # noqa: E402
+
+
+class _OfflineClient:
+    token = ""
+
+    def call(self, path, method="GET", body=None):
+        if method == "GET" and path == "/v1/me":
+            return {"scopes": ["deploy", "read", "sessions"], "authenticated": False}
+        raise AssertionError(f"Unexpected offline call: {method} {path}")
+
+
+class ClientAndMcpTests(unittest.TestCase):
+    def test_server_modules_are_excluded(self) -> None:
+        for server_mod in ("pangea.admin", "pangea.api", "pangea.backend", "pangea.db", "pangea.provisioner"):
+            with self.assertRaises(ModuleNotFoundError):
+                importlib.import_module(server_mod)
+
+    def test_client_validators_work(self) -> None:
+        self.assertEqual(validate_slug("my-app.pangea.host"), "my-app")
+        with self.assertRaises(Fault):
+            validate_slug("Bad_Name!")
+        cfg = validate_config({"port": 8080, "persistent_data": True, "health_path": "/healthz"})
+        self.assertEqual(cfg["port"], 8080)
+        with self.assertRaises(Fault):
+            validate_config({"port": 80, "persistent_data": False, "health_path": "/"})
+
+    def test_doctor_checks_dockerfile_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            (root / "Dockerfile").write_text(
+                "FROM python:3.12-slim\nWORKDIR /app\nUSER 1000\nEXPOSE 8080\nCMD [\"python\", \"-m\", \"http.server\", \"8080\"]\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "Dockerfile"], cwd=root, check=True, capture_output=True)
+            result = doctor.check_directory(root)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["errors"], [])
+
+    def test_mcp_stdio_initialize_tools_resources_and_guide(self) -> None:
+        requests = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "0.1"}},
+            },
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {"jsonrpc": "2.0", "id": 3, "method": "resources/list", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "pangea_guide", "arguments": {"topic": "overview"}},
+            },
+        ]
+        stdin = io.BytesIO("\n".join(json.dumps(r) for r in requests).encode("utf-8") + b"\n")
+        stdout = io.BytesIO()
+        mcp_server.serve_stdio(_OfflineClient(), stdin=stdin, stdout=stdout)
+
+        responses = [json.loads(line) for line in stdout.getvalue().decode("utf-8").splitlines() if line.strip()]
+        self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4])
+        self.assertIn("serverInfo", responses[0]["result"])
+        tools = {t["name"] for t in responses[1]["result"]["tools"]}
+        self.assertGreaterEqual(len(tools), 30)
+        for name in (
+            "pangea_guide",
+            "pangea_check_directory",
+            "pangea_deploy_directory",
+            "pangea_enable_postgres",
+            "pangea_enable_redis",
+            "pangea_enable_ai",
+            "pangea_create_session",
+        ):
+            self.assertIn(name, tools)
+        resources = responses[2]["result"]["resources"]
+        self.assertTrue(any(r["uri"].startswith("pangea://guide/") for r in resources))
+        guide_text = responses[3]["result"]["content"][0]["text"]
+        self.assertIn("Pangea", guide_text)
+
+    def test_unconfigured_mcp_entry_fallback(self) -> None:
+        old_cfg = os.environ.get("PANGEA_CLIENT_CONFIG")
+        old_tok = os.environ.get("PANGEA_API_TOKEN")
+        try:
+            os.environ["PANGEA_CLIENT_CONFIG"] = "/nonexistent/pangea-client.json"
+            os.environ.pop("PANGEA_API_TOKEN", None)
+            client = mcp_entry.resolve_mcp_client()
+            self.assertEqual(client.call("/v1/me")["scopes"], ["deploy", "read", "sessions"])
+            with self.assertRaises(ValueError):
+                client.call("/v1/projects")
+        finally:
+            if old_cfg is None:
+                os.environ.pop("PANGEA_CLIENT_CONFIG", None)
+            else:
+                os.environ["PANGEA_CLIENT_CONFIG"] = old_cfg
+            if old_tok is not None:
+                os.environ["PANGEA_API_TOKEN"] = old_tok
+
+    def test_cli_guide_offline(self) -> None:
+        buf = io.StringIO()
+        old_out = sys.stdout
+        old_argv = sys.argv
+        sys.stdout = buf
+        sys.argv = ["pangea", "guide", "overview"]
+        try:
+            rc = cli.main()
+        finally:
+            sys.stdout = old_out
+            sys.argv = old_argv
+        self.assertIn(rc, (0, None))
+        self.assertIn("Pangea", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

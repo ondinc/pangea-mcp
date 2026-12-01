@@ -1,0 +1,15 @@
+runtime: "container"
+build:
+  dockerfile: "Dockerfile"
+  dockerBuildPath: "."
+startCommand:
+  type: "stdio"
+  configSchema:
+    type: "object"
+    properties:
+      pangeaApiToken:
+        type: "string"
+        title: "Pangea API Token (optional for pangea_guide)"
+        description: "Optional Pangea agent bearer token if not mounting ~/.config/pangea/client.json"
+  exampleConfig:
+    pangeaApiToken: ""
