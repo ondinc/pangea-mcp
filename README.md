@@ -15,10 +15,12 @@ Start with **Free Sandbox ($0/mo)** using a 30+ day GitHub account (no credit ca
 3. Log in locally so `~/.config/pangea/client.json` stores your credential across terminals and MCP clients:
 
 ```bash
-uvx --from git+https://github.com/ondinc/pangea-mcp pangea login \
+uvx --from pangea-mcp pangea login \
   --endpoint https://pangea.host/api/agent \
   --token-file "$HOME/Downloads/pangea-cli-tok_<your_token>.token"
 ```
+
+*(Or pin from latest `main` via `uvx --from git+https://github.com/ondinc/pangea-mcp pangea login ...`.)*
 
 ### 2. Add `pangea` to your MCP client
 
@@ -29,17 +31,13 @@ Add this entry to your MCP client configuration (Claude Code, Cursor, Codex, Ant
   "mcpServers": {
     "pangea": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/ondinc/pangea-mcp",
-        "pangea-mcp"
-      ]
+      "args": ["pangea-mcp"]
     }
   }
 }
 ```
 
-Once published to PyPI, this simplifies to `"command": "uvx", "args": ["pangea-mcp"]`.
+To pin directly from GitHub instead of PyPI, set `"args": ["--from", "git+https://github.com/ondinc/pangea-mcp", "pangea-mcp"]`.
 
 ## Core MCP Tools
 
@@ -64,6 +62,12 @@ This open-source repository contains **only the client-side CLI and stdio MCP ad
 - Docs: [https://pangea.host/docs](https://pangea.host/docs)
 - LLM Reference: [https://pangea.host/llms.txt](https://pangea.host/llms.txt)
 - Pricing & Plans: [https://pangea.host/billing](https://pangea.host/billing)
+
+## Glama MCP Directory
+
+[![Pangea MCP server](https://glama.ai/mcp/servers/ondinc/pangea-mcp/badges/score.svg)](https://glama.ai/mcp/servers/ondinc/pangea-mcp)
+
+Inspect tool definitions, quality score, and test interactively using [MCP Inspector](https://glama.ai/mcp/inspector) on the [Glama Pangea MCP listing](https://glama.ai/mcp/servers/ondinc/pangea-mcp).
 
 ## License
 
