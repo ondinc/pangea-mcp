@@ -81,8 +81,9 @@ class ClientAndMcpTests(unittest.TestCase):
         responses = [json.loads(line) for line in stdout.getvalue().decode("utf-8").splitlines() if line.strip()]
         self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4])
         self.assertIn("serverInfo", responses[0]["result"])
-        tools = {t["name"] for t in responses[1]["result"]["tools"]}
-        self.assertGreaterEqual(len(tools), 30)
+        tools = responses[1]["result"]["tools"]
+        tool_names = {t["name"] for t in tools}
+        self.assertGreaterEqual(len(tools), 80)
         for name in (
             "pangea_guide",
             "pangea_check_directory",
@@ -92,7 +93,38 @@ class ClientAndMcpTests(unittest.TestCase):
             "pangea_enable_ai",
             "pangea_create_session",
         ):
-            self.assertIn(name, tools)
+            self.assertIn(name, tool_names)
+
+        # Verify TDQS quality guarantees across every tool and parameter
+        for tool in tools:
+            title = tool.get("title")
+            self.assertIsInstance(title, str, tool["name"])
+            self.assertNotEqual(title, tool["name"])
+            self.assertGreater(len(title), len(tool["name"]), tool["name"])
+
+            desc = tool.get("description", "")
+            self.assertGreaterEqual(len(desc), 50, f"Description too short for {tool['name']}: {desc}")
+
+            ann = tool.get("annotations")
+            self.assertIsInstance(ann, dict, tool["name"])
+            self.assertEqual(
+                set(ann),
+                {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"},
+                tool["name"],
+            )
+            self.assertTrue(all(isinstance(v, bool) for v in ann.values()), tool["name"])
+            self.assertFalse(ann["readOnlyHint"] and ann["destructiveHint"], tool["name"])
+
+            props = tool.get("inputSchema", {}).get("properties", {})
+            for prop_name, prop_schema in props.items():
+                self.assertTrue(
+                    bool(prop_schema.get("description")),
+                    f"Missing description on {tool['name']}.{prop_name}",
+                )
+
+        glama_cfg = json.loads((Path(__file__).resolve().parents[1] / "glama.json").read_text(encoding="utf-8"))
+        self.assertIn("jkondo", glama_cfg.get("maintainers", []))
+
         resources = responses[2]["result"]["resources"]
         self.assertTrue(any(r["uri"].startswith("pangea://guide/") for r in resources))
         guide_text = responses[3]["result"]["content"][0]["text"]

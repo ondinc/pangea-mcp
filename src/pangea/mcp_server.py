@@ -1331,7 +1331,8 @@ def _tool_definitions(scopes):
                 },
             },
         ])
-    return tools
+    from .mcp_metadata import enrich_tool_definitions
+    return enrich_tool_definitions(tools)
 
 
 def _create_project_tool(client, args: dict) -> dict:
