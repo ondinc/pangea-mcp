@@ -137,7 +137,24 @@ class ClientAndMcpTests(unittest.TestCase):
             os.environ["PANGEA_CLIENT_CONFIG"] = "/nonexistent/pangea-client.json"
             os.environ.pop("PANGEA_API_TOKEN", None)
             client = mcp_entry.resolve_mcp_client()
-            self.assertEqual(client.call("/v1/me")["scopes"], ["deploy", "read", "sessions"])
+            me = client.call("/v1/me")
+            self.assertEqual(me["scopes"], ["deploy", "read", "sessions"])
+            self.assertIs(me["authenticated"], False)
+            self.assertEqual(me["sign_in_url"], "https://pangea.host/account")
+            self.assertEqual(me["billing_url"], "https://pangea.host/billing")
+            self.assertEqual(me["connect_url"], "https://pangea.host/console/connect")
+            self.assertEqual(me["offline_tools"], ["pangea_guide", "pangea_check_directory"])
+            self.assertIn("https://pangea.host/console/connect", me["next_step"])
+
+            rpc = mcp_server.handle_rpc(
+                client,
+                {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "pangea_whoami", "arguments": {}}},
+            )
+            whoami_payload = json.loads(rpc["result"]["content"][0]["text"])
+            self.assertIs(whoami_payload["authenticated"], False)
+            self.assertEqual(whoami_payload["connect_url"], "https://pangea.host/console/connect")
+            self.assertIn("Free Sandbox", whoami_payload["next_step"])
+
             with self.assertRaises(ValueError):
                 client.call("/v1/projects")
         finally:

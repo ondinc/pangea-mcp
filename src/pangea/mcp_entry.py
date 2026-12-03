@@ -17,7 +17,22 @@ class _UnconfiguredClient:
     def call(self, path: str, method: str = "GET", body=None):
         del body
         if method == "GET" and path == "/v1/me":
-            return {"scopes": ["deploy", "read", "sessions"], "authenticated": False}
+            return {
+                "authenticated": False,
+                "scopes": ["deploy", "read", "sessions"],
+                "sign_in_url": "https://pangea.host/account",
+                "billing_url": "https://pangea.host/billing",
+                "connect_url": "https://pangea.host/console/connect",
+                "docs_url": "https://pangea.host/docs",
+                "offline_tools": ["pangea_guide", "pangea_check_directory"],
+                "next_step": (
+                    "Not signed in to Pangea yet. Sign in at https://pangea.host/account "
+                    "(30+ day GitHub account activates Free Sandbox $0 with no credit card at https://pangea.host/billing), "
+                    "download your 90-day connection file at https://pangea.host/console/connect, and run: "
+                    "pangea login --endpoint https://pangea.host/api/agent --token-file <path>. "
+                    "You can call `pangea_guide` and `pangea_check_directory` offline right away."
+                ),
+            }
         raise ValueError(
             "Not signed in to Pangea yet. Activate Free Sandbox ($0, no card with 30+ day GitHub) at "
             "https://pangea.host/billing, download your 90-day connection file at "
