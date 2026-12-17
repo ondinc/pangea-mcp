@@ -7,6 +7,8 @@ import json
 import os
 import re
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 
 import yaml
 
@@ -231,6 +234,152 @@ def _load_client_profile(path: Path) -> "Client":
     return Client(json.loads(path.read_text()))
 
 
+def _write_private_profile(path: Path, profile: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(profile))
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.chmod(tmp, 0o600)
+    tmp.replace(path)
+
+
+def _pending_login_path(name=None):
+    p = profile_path(name)
+    chosen = name if name is not None else os.environ.get("PANGEA_PROFILE")
+    return p.parent / (f"pending-login-{p.stem}.json" if chosen else "pending-login.json")
+
+
+def _device_login(
+    raw_ep: str,
+    *,
+    label: str | None = None,
+    read_only: bool = False,
+    no_browser: bool = False,
+    profile_name: str | None = None,
+    mode: str = "interactive",
+    wait_seconds: float | None = None,
+    force: bool = False,
+) -> dict:
+    if mode not in ("interactive", "start", "finish"):
+        raise ValueError("Invalid login mode")
+    ep = endpoint(raw_ep)
+    p = urllib.parse.urlsplit(ep)
+    origin = f"{p.scheme}://{p.netloc}"
+    ca = os.environ.get("PANGEA_CA_FILE", "").strip()
+    handlers = [NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca))] if ca else [NoRedirect]
+    opener = urllib.request.build_opener(*handlers)
+
+    def post(target_origin: str, path: str, payload: dict) -> tuple[int, dict]:
+        req = urllib.request.Request(f"{target_origin}{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+        try:
+            with opener.open(req, timeout=20) as r:
+                d = json.loads(r.read(262144).decode("utf-8", errors="replace"))
+                return r.status, d if isinstance(d, dict) else {}
+        except urllib.error.HTTPError as exc:
+            try:
+                d = json.loads(exc.read(65536).decode("utf-8", errors="replace") if exc.fp else "{}")
+            except ValueError:
+                d = {}
+            return exc.code, d if isinstance(d, dict) else {}
+
+    pend_path = _pending_login_path(profile_name)
+    prof_path = profile_path(profile_name)
+
+    if mode == "finish":
+        if pend_path.is_symlink() or not pend_path.is_file():
+            raise ValueError("No pending CLI login found; run `pangea login --start` first")
+        st_info = pend_path.stat()
+        if st_info.st_mode & 0o077 or st_info.st_size > 4096:
+            raise ValueError("Pending CLI login file must be chmod 600")
+        pending = json.loads(pend_path.read_text(encoding="utf-8"))
+        if not isinstance(pending, dict) or not all(isinstance(pending.get(k), str) and pending.get(k) for k in ("device_code", "origin", "endpoint", "verification_url", "user_code")):
+            pend_path.unlink(missing_ok=True)
+            raise ValueError("Invalid pending CLI login state; run `pangea login --start` again")
+        ep = endpoint(pending["endpoint"])
+        ep_parts = urllib.parse.urlsplit(ep)
+        origin = f"{ep_parts.scheme}://{ep_parts.netloc}"
+        if float(pending.get("expires_at") or 0) <= time.time():
+            pend_path.unlink(missing_ok=True)
+            raise ValueError("Pending CLI login expired; run `pangea login --start` again")
+        device_code = pending["device_code"]
+        url = pending["verification_url"]
+        user_code = pending["user_code"]
+        iv = max(0.05, min(10.0, float(pending.get("interval") or 3)))
+        wait_limit = max(0.0, min(600.0, 15.0 if wait_seconds is None else float(wait_seconds)))
+    else:
+        if mode == "start" and not force and prof_path.is_file() and not prof_path.is_symlink() and not (prof_path.stat().st_mode & 0o077):
+            try:
+                existing = json.loads(prof_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and existing.get("token"):
+                    me = Client({"endpoint": endpoint(str(existing.get("endpoint") or ep)), "token": str(existing["token"])}).call("/v1/me")
+                    out = {"status": "already_signed_in", "me": me}
+                    print(json.dumps(out))
+                    return out
+            except Exception:
+                pass
+        dev_label = re.sub(r"[\r\n\t\0]+", " ", label or f"{socket.gethostname() or 'CLI'} CLI").strip()[:80] or "Pangea CLI"
+        code, s = post(origin, "/api/cli/device/start", {"label": dev_label, "read_only": bool(read_only)})
+        if code != 200 or not s.get("device_code") or not s.get("user_code"):
+            raise ValueError(f"Unable to start browser CLI login (HTTP {code})")
+        device_code = str(s["device_code"])
+        user_code = str(s["user_code"])
+        url = str(s.get("verification_url_complete") or s["verification_url"])
+        iv = max(0.05, min(10.0, float(s.get("interval") or 3)))
+        exp_in = int(max(1.0, min(900.0, float(s.get("expires_in") or 600))))
+        if mode == "start":
+            _write_private_profile(pend_path, {"origin": origin, "endpoint": ep, "device_code": device_code, "user_code": user_code, "verification_url": url, "expires_at": int(time.time()) + exp_in, "interval": iv})
+            res = {"status": "pending_approval", "approval_url": url, "user_code": user_code, "expires_in": exp_in, "next_command": "pangea login --finish"}
+            print(json.dumps(res))
+            print(f"Approve CLI access in your browser: {url} (code: {user_code})\nThen run: pangea login --finish", file=sys.stderr)
+            return res
+        print(f"Open this URL in your browser to approve CLI access:\n  {url}\nConfirmation code: {user_code}", file=sys.stderr)
+        headless = sys.platform.startswith("linux") and (os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY")) and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if not no_browser and not headless:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+        wait_limit = float(exp_in)
+
+    end = time.monotonic() + wait_limit
+    while True:
+        st, b = post(origin, "/api/cli/device/poll", {"device_code": device_code})
+        v = b.get("status")
+        if st == 200 and v == "approved":
+            tok = str(b.get("token") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", tok):
+                raise ValueError("Invalid CLI token")
+            prof = {"endpoint": endpoint(str(b.get("endpoint") or ep)), "token": tok}
+            me = Client(prof).call("/v1/me")
+            _write_private_profile(prof_path, prof)
+            if mode == "finish":
+                pend_path.unlink(missing_ok=True)
+            print(json.dumps(me))
+            return me
+        if st == 403 or v == "access_denied":
+            if mode == "finish":
+                pend_path.unlink(missing_ok=True)
+            raise ValueError("CLI login was denied in the browser")
+        if st == 410 or v == "expired":
+            if mode == "finish":
+                pend_path.unlink(missing_ok=True)
+            raise ValueError("CLI login expired before approval; run `pangea login` again")
+        if st not in (200, 429, 502, 503, 504):
+            raise ValueError(f"Unexpected login status (HTTP {st})")
+        rem = end - time.monotonic()
+        if rem < iv:
+            break
+        time.sleep(iv)
+    if mode == "finish":
+        raise ValueError(f"Waiting for browser approval. Open {url} (code {user_code}), click Approve, then run `pangea login --finish` again.")
+    raise ValueError("CLI login timed out; run `pangea login` again")
+
+
 def endpoint(value):
     parsed = urllib.parse.urlsplit(value)
     if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
@@ -432,7 +581,12 @@ class Client:
             or bool(key)
         )
         is_source_upload = method == "PUT" and bool(re.fullmatch(r"/v1/projects/prj_[0-9a-f]{32}/sources", clean_path))
-        is_idempotent_put = method == "PUT" and bool(re.fullmatch(r"/v1/projects/prj_[0-9a-f]{32}/(?:sources|secrets)", clean_path))
+        is_idempotent_put = method == "PUT" and bool(
+            re.fullmatch(
+                r"(?:/v1/projects/prj_[0-9a-f]{32}/(?:sources|secrets|secret-sets)|/v1/secret-sets/[a-z][a-z0-9-]{1,62})",
+                clean_path,
+            )
+        )
         is_project_delete = method == "DELETE" and bool(re.fullmatch(r"/v1/projects/prj_[0-9a-f]{32}", clean_path))
         can_retry_gateway = (
             method == "GET"
@@ -716,7 +870,7 @@ def _validate_linked_yaml(config):
     optional = set()
     if isinstance(config, dict) and config.get("template") == HTTP:
         required.add("http")
-        optional.update({"dockerfile", "preview"})
+        optional.update({"dockerfile", "secret_sets", "preview", "waf"})
         http_config(config.get("http"))
     if (
         not isinstance(config, dict)
@@ -728,9 +882,106 @@ def _validate_linked_yaml(config):
         raise ValueError("Unsupported pangea.yaml configuration; unknown fields are not silently ignored")
     if "dockerfile" in config and (not isinstance(config["dockerfile"], str) or not config["dockerfile"].strip()):
         raise ValueError("pangea.yaml dockerfile must be a non-empty string")
+    if "secret_sets" in config and config["secret_sets"] is not None:
+        from .previews import _validate_yaml_secret_sets
+        _validate_yaml_secret_sets(config["secret_sets"], "pangea.yaml secret_sets")
     if "preview" in config and not isinstance(config["preview"], dict):
         raise ValueError("pangea.yaml preview section must be a mapping")
+    if "waf" in config and config["waf"] is not None:
+        from .waf_protection import validate_waf_config
+        validate_waf_config(config["waf"])
     return config
+
+
+def build_logs_query(
+    *,
+    component: str = "web",
+    tail: int | None = None,
+    since: str | None = None,
+    previous: bool = False,
+) -> str:
+    params: dict[str, str] = {"component": component}
+    if tail is not None:
+        if tail < 1 or tail > 500:
+            raise ValueError("--tail must be between 1 and 500")
+        params["tail"] = str(tail)
+    if since is not None:
+        from .log_demand import parse_since
+        parse_since(since)
+        params["since"] = since
+    if previous:
+        params["previous"] = "true"
+    return "?" + urllib.parse.urlencode(params)
+
+
+def fetch_logs_with_retry(
+    client,
+    path: str,
+    *,
+    retries: int = 2,
+    delay: float = 2.5,
+    sleep_fn=time.sleep,
+) -> dict:
+    for attempt in range(retries + 1):
+        try:
+            return client.call(path)
+        except RuntimeError as exc:
+            if "OBSERVATION_UNAVAILABLE" in str(exc) and attempt < retries:
+                sleep_fn(delay)
+                continue
+            raise
+    raise RuntimeError("OBSERVATION_UNAVAILABLE")
+
+
+def follow_logs(
+    client,
+    base: str,
+    *,
+    component: str = "web",
+    tail: int | None = None,
+    since: str | None = None,
+    previous: bool = False,
+    interval: float = 2.0,
+    sleep_fn=time.sleep,
+    out=None,
+    max_polls: int | None = None,
+) -> None:
+    if previous:
+        raise ValueError("Cannot combine --follow with --previous")
+    from .log_demand import diff_follow_lines
+
+    stream = sys.stdout if out is None else out
+    seen_lines: list[str] = []
+    polls = 0
+    while True:
+        query = build_logs_query(
+            component=component,
+            tail=tail if polls == 0 else None,
+            since=since,
+            previous=False,
+        )
+        try:
+            res = client.call(base + "/logs" + query)
+        except RuntimeError as exc:
+            if "OBSERVATION_UNAVAILABLE" in str(exc):
+                polls += 1
+                if max_polls is not None and polls >= max_polls:
+                    break
+                sleep_fn(interval)
+                continue
+            raise
+        text = res.get("text") if isinstance(res, dict) else None
+        if isinstance(text, str) and text:
+            cur_lines = text.splitlines()
+            new_lines = diff_follow_lines(seen_lines, cur_lines)
+            if new_lines:
+                stream.write("\n".join(new_lines) + "\n")
+                stream.flush()
+            seen_lines = cur_lines
+        polls += 1
+        if max_polls is not None and polls >= max_polls:
+            break
+        sleep_fn(interval)
 
 
 def resolve_target_project(client, project_arg: str | None = None, directory: Path | None = None) -> tuple[str, dict]:
@@ -1059,7 +1310,7 @@ def _load_private_dotenv(ef: Path) -> dict[str, str]:
     return parse_dotenv(ef.read_text(encoding="utf-8"))
 
 
-def _collect_cli_secrets(args) -> dict[str, str]:
+def _collect_cli_secrets(args, *, required: bool = True) -> dict[str, str]:
     merged: dict[str, str] = {}
     if args.env_file is not None:
         merged.update(_load_private_dotenv(args.env_file))
@@ -1081,7 +1332,7 @@ def _collect_cli_secrets(args) -> dict[str, str]:
         if not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}", k):
             raise ValueError(f"Invalid secret name in argument #{idx}")
         merged[k] = v
-    if not merged:
+    if required and not merged:
         raise ValueError("Specify secrets via KEY=VALUE, --env-file PATH, or --stdin-json")
     return merged
 
@@ -1097,8 +1348,15 @@ def main():
     parser.add_argument("--profile", default=None, help="Named CLI credential profile (or set PANGEA_PROFILE)")
     sub = parser.add_subparsers(dest="action", required=True)
     login = sub.add_parser("login")
-    login.add_argument("--endpoint", required=True)
-    login.add_argument("--token-file", type=Path, required=True)
+    login.add_argument("--endpoint", default=None)
+    login.add_argument("--token-file", type=Path, default=None)
+    login.add_argument("--label", default=None)
+    login.add_argument("--read-only", action="store_true")
+    login.add_argument("--no-browser", action="store_true")
+    login.add_argument("--start", action="store_true", help="Start browser approval and return immediately for agent chat")
+    login.add_argument("--finish", action="store_true", help="Complete a pending `pangea login --start` session")
+    login.add_argument("--wait", type=float, default=None, help="Seconds to wait for browser approval in --finish mode")
+    login.add_argument("--force", action="store_true", help="Start a fresh login even if already signed in")
     init = sub.add_parser("init")
     init.add_argument("--name", required=True)
     init.add_argument("--template", choices=sorted(TEMPLATES), default=HTTP)
@@ -1173,6 +1431,11 @@ def main():
         command.add_argument("--project", default=None, help="Target project ID directly without pangea.yaml")
         if action == "logs":
             command.add_argument("--component", default="web", help="Registered application component")
+            command.add_argument("--tail", type=int, default=None, help="Return only the last N lines (1-500)")
+            command.add_argument("--since", default=None, help="Filter logs since duration (e.g. 15m, 2h) or RFC3339 timestamp")
+            command.add_argument("-p", "--previous", action="store_true", help="Read logs from the previous restarted/crashed container")
+            command.add_argument("-f", "--follow", action="store_true", help="Stream new log lines until interrupted")
+            command.add_argument("--raw", action="store_true", help="Print plain log text instead of JSON")
         if action in ("backup", "stop", "resume"):
             command.add_argument("--request-key")
     sub.add_parser("mcp", help="Run Model Context Protocol (MCP) server over stdio")
@@ -1256,6 +1519,53 @@ def main():
     secrets_unset.add_argument("--request-key", default=None, help="Optional idempotency key when --apply is set")
     secrets_unset.add_argument("--project", default=None, help="Target project ID directly without pangea.yaml")
     secrets_unset.add_argument("--directory", type=Path, default=Path("."))
+    ss_cmd = sub.add_parser("secret-sets", help="Manage workspace-scoped encrypted secret sets shared across apps and previews")
+    ss_sub = ss_cmd.add_subparsers(dest="secret_sets_action", required=True)
+    ss_list = ss_sub.add_parser("list", help="List workspace secret sets and attached projects (never plaintext)")
+    ss_list.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_get = ss_sub.add_parser("get", help="Inspect one workspace secret set (key names, hashes, and attached projects)")
+    ss_get.add_argument("name", help="Secret set name (lowercase letters, digits, hyphens)")
+    ss_get.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_set = ss_sub.add_parser("set", help="Create or update a workspace secret set")
+    ss_set.add_argument("name", help="Secret set name (lowercase letters, digits, hyphens)")
+    ss_set.add_argument("pairs", nargs="*", metavar="KEY=VALUE", help="KEY=VALUE pairs (prefer --env-file or --stdin-json on multi-user hosts)")
+    ss_set.add_argument("--env-file", type=Path, default=None, help="Private chmod-600 .env file to import")
+    ss_set.add_argument("--stdin-json", action="store_true", help="Read flat {KEY: VALUE} JSON object from stdin")
+    ss_set.add_argument("--replace", action="store_true", help="Replace all entries in the secret set instead of merging")
+    ss_set.add_argument("--description", default=None, help="Optional single-line description")
+    ss_set.add_argument("--allow-repo", type=int, action="append", default=None, dest="allow_repos", help="GitHub numeric repository ID allowed to inherit this set in CI (repeatable)")
+    ss_set.add_argument("--clear-allow-repos", action="store_true", help="Clear allowed CI repository IDs on this secret set")
+    ss_set.add_argument("--allow-pr", action=argparse.BooleanOptionalAction, default=None, help="Allow pull-request previews from allowed repositories to inherit this set")
+    ss_set.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_set.add_argument("--apply", action="store_true", help="Trigger rolling secret rollout across ready attached projects")
+    ss_set.add_argument("--request-key", default=None, help="Optional idempotency key when --apply is set")
+    ss_unset = ss_sub.add_parser("unset", help="Remove one or more keys from a workspace secret set")
+    ss_unset.add_argument("name", help="Secret set name")
+    ss_unset.add_argument("keys", nargs="+", metavar="KEY", help="Secret variable name(s) to remove")
+    ss_unset.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_unset.add_argument("--apply", action="store_true", help="Trigger rolling secret rollout across ready attached projects")
+    ss_unset.add_argument("--request-key", default=None, help="Optional idempotency key when --apply is set")
+    ss_apply = ss_sub.add_parser("apply", help="Roll out a secret set's current entries to ready attached projects")
+    ss_apply.add_argument("name", help="Secret set name")
+    ss_apply.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_apply.add_argument("--request-key", default=None, help="Optional idempotency key")
+    ss_del = ss_sub.add_parser("delete", help="Delete a workspace secret set")
+    ss_del.add_argument("name", help="Secret set name")
+    ss_del.add_argument("--workspace", default=None, help="Target workspace ID (ws_...)")
+    ss_del.add_argument("--force", action="store_true", help="Detach from projects before deleting")
+    ss_att = ss_sub.add_parser("attach", help="Attach one or more secret sets to an HTTP project")
+    ss_att.add_argument("names", nargs="+", metavar="SET_NAME", help="Secret set name(s) in merge precedence order")
+    ss_att.add_argument("--replace", action="store_true", help="Replace existing attached sets on the project instead of appending")
+    ss_att.add_argument("--apply", action="store_true", help="Roll out updated secrets on a ready project without rebuilding")
+    ss_att.add_argument("--request-key", default=None, help="Optional idempotency key when --apply is set")
+    ss_att.add_argument("--project", default=None, help="Target project ID or name directly without pangea.yaml")
+    ss_att.add_argument("--directory", type=Path, default=Path("."))
+    ss_det = ss_sub.add_parser("detach", help="Detach one or more secret sets from an HTTP project")
+    ss_det.add_argument("names", nargs="+", metavar="SET_NAME", help="Secret set name(s) to detach")
+    ss_det.add_argument("--apply", action="store_true", help="Roll out updated secrets on a ready project without rebuilding")
+    ss_det.add_argument("--request-key", default=None, help="Optional idempotency key when --apply is set")
+    ss_det.add_argument("--project", default=None, help="Target project ID or name directly without pangea.yaml")
+    ss_det.add_argument("--directory", type=Path, default=Path("."))
     ai_cmd = sub.add_parser("ai", help="Manage self-service Shared AI (LLM & Speech) access for an HTTP project")
     ai_sub = ai_cmd.add_subparsers(dest="ai_action", required=True)
     ai_status = ai_sub.add_parser("status", help="Inspect Shared AI eligibility and runtime endpoints for a project")
@@ -1567,6 +1877,7 @@ def main():
     prev_up.add_argument("--github-repository-id", type=int, default=None, help="GitHub numeric repository ID for App Group linking")
     prev_up.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="Non-secret runtime environment override (supports {base}, {pr})")
     prev_up.add_argument("--secrets-file", type=Path, default=None, help="Private chmod-600 .env file of encrypted runtime secrets")
+    prev_up.add_argument("--secret-set", action="append", default=None, dest="secret_sets", help="Workspace secret set name to attach/inherit (repeatable; overrides pangea.yaml)")
     prev_up.add_argument("--image", default=None, help="Deploy an already-published image reference instead of packaging directory")
     prev_up.add_argument("--rebuild", action="store_true", help="Force fresh container build")
     prev_up.add_argument("--ttl-stopped-seconds", type=int, default=None, help="Optional automatic purge TTL after stop (60..31536000)")
@@ -1627,6 +1938,16 @@ def main():
     _acc_pol(acc_def_set)
     _acc_def(acc_def_set)
     _acc_def(acc_def_sub.add_parser("off", help="Turn off a repository preview default"))
+    waf_cmd = sub.add_parser("waf", help="Manage Pangea edge WAF policies for an HTTP project")
+    waf_sub = waf_cmd.add_subparsers(dest="waf_action", required=True)
+    _acc_proj(waf_sub.add_parser("show", help="Show effective project WAF policy"))
+    waf_set = waf_sub.add_parser("set", help="Set project WAF policy")
+    waf_set.add_argument("--mode", choices=("protect", "monitor", "off"), default="protect")
+    waf_set.add_argument("--sensitivity", choices=("baseline", "standard", "strict"), default="baseline")
+    waf_set.add_argument("--protect", action="append", default=[], dest="protected_paths")
+    waf_set.add_argument("--bypass", action="append", default=[], dest="bypass_paths")
+    _acc_proj(waf_set)
+    _acc_proj(waf_sub.add_parser("reset", help="Reset project WAF policy to platform defaults"))
     analytics_cmd = sub.add_parser("analytics", help="Manage cookieless web analytics (Umami) for an HTTP project")
     analytics_sub = analytics_cmd.add_subparsers(dest="analytics_action", required=True)
     def _ana_proj(p):
@@ -1766,19 +2087,32 @@ def main():
                 )
             return
         if args.action == "login":
+            if args.start and args.finish:
+                raise ValueError("Cannot combine --start and --finish")
+            if args.token_file is not None and (args.start or args.finish):
+                raise ValueError("Cannot combine --token-file with --start or --finish")
+            chosen_endpoint = args.endpoint or os.environ.get("PANGEA_ENDPOINT", "https://pangea.host/api/agent").strip()
+            if args.token_file is None:
+                mode = "start" if args.start else ("finish" if args.finish else "interactive")
+                _device_login(
+                    chosen_endpoint,
+                    label=args.label,
+                    read_only=bool(args.read_only),
+                    no_browser=bool(args.no_browser),
+                    profile_name=args.profile,
+                    mode=mode,
+                    wait_seconds=args.wait,
+                    force=bool(args.force),
+                )
+                return
             if (args.token_file.is_symlink() or not args.token_file.is_file()
                     or args.token_file.stat().st_mode & 0o077 or args.token_file.stat().st_size > 1024):
                 raise ValueError("Token file must be a regular private file (chmod 600); do not import a shared download")
-            profile = {"endpoint": endpoint(args.endpoint), "token": args.token_file.read_text().strip()}
+            profile = {"endpoint": endpoint(chosen_endpoint), "token": args.token_file.read_text().strip()}
             if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", profile["token"]):
                 raise ValueError("Invalid token file")
             me = Client(profile).call("/v1/me")
-            path = profile_path(args.profile)
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = path.with_name(path.name + "." + uuid.uuid4().hex)
-            with tmp.open("x") as f:
-                f.write(json.dumps(profile))
-            tmp.replace(path)
+            _write_private_profile(profile_path(args.profile), profile)
             print(json.dumps(me))
             return
         path = profile_path(args.profile)
@@ -1954,6 +2288,27 @@ def main():
                     raise ValueError("Unknown access token action")
             else:
                 raise ValueError("Unknown access action")
+            print(json.dumps(res, ensure_ascii=False))
+            return
+        if args.action == "waf":
+            pid, _ = resolve_target_project(client, args.project, None if args.project else args.directory)
+            if args.waf_action == "show":
+                res = client.call(f"/v1/projects/{pid}/waf")
+            elif args.waf_action == "set":
+                res = client.call(
+                    f"/v1/projects/{pid}/waf",
+                    "PUT",
+                    {
+                        "mode": args.mode,
+                        "sensitivity": args.sensitivity,
+                        "protected_paths": list(args.protected_paths),
+                        "bypass_paths": list(args.bypass_paths),
+                    },
+                )
+            elif args.waf_action == "reset":
+                res = client.call(f"/v1/projects/{pid}/waf", "DELETE")
+            else:
+                raise ValueError("Unknown waf action")
             print(json.dumps(res, ensure_ascii=False))
             return
         if args.action == "alias":
@@ -2488,6 +2843,7 @@ def main():
                     github_repository_id=args.github_repository_id,
                     env_overrides=env_overrides,
                     secrets=secrets_map,
+                    secret_sets=args.secret_sets,
                     image=args.image,
                     rebuild=args.rebuild,
                     ttl_stopped_seconds=args.ttl_stopped_seconds,
@@ -2625,6 +2981,111 @@ def main():
                             },
                         }
                 print(json.dumps(res))
+                return
+        if args.action == "secret-sets":
+            act = args.secret_sets_action
+            if act == "list":
+                q = "?" + urllib.parse.urlencode({"workspace": args.workspace}) if args.workspace else ""
+                print(json.dumps(client.call("/v1/secret-sets" + q)))
+                return
+            if act == "get":
+                if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", args.name):
+                    raise ValueError(f"Invalid secret set name: {args.name}")
+                q = "?" + urllib.parse.urlencode({"workspace": args.workspace}) if args.workspace else ""
+                print(json.dumps(client.call("/v1/secret-sets/" + args.name + q)))
+                return
+            if act == "set":
+                if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", args.name):
+                    raise ValueError(f"Invalid secret set name: {args.name}")
+                has_meta = (
+                    args.description is not None
+                    or args.allow_repos is not None
+                    or args.clear_allow_repos
+                    or args.allow_pr is not None
+                    or args.replace
+                )
+                has_secret_inputs = bool(args.env_file is not None or args.stdin_json or args.pairs)
+                secret_map = _collect_cli_secrets(args, required=not has_meta) if (has_secret_inputs or not has_meta) else None
+                body: dict = {}
+                if args.workspace:
+                    body["workspace"] = args.workspace
+                if secret_map is not None:
+                    body["secrets"] = secret_map
+                elif args.replace:
+                    body["secrets"] = {}
+                if args.replace:
+                    body["replace"] = True
+                if args.description is not None:
+                    body["description"] = args.description
+                if args.clear_allow_repos:
+                    body["allow_ci_repositories"] = []
+                elif args.allow_repos is not None:
+                    body["allow_ci_repositories"] = list(dict.fromkeys(args.allow_repos))
+                if args.allow_pr is not None:
+                    body["allow_pr_previews"] = bool(args.allow_pr)
+                q = "?apply=true" if args.apply else ""
+                req_key = (args.request_key or uuid.uuid4().hex) if args.apply else args.request_key
+                print(json.dumps(client.call("/v1/secret-sets/" + args.name + q, "PUT", body, req_key)))
+                return
+            if act == "unset":
+                if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", args.name):
+                    raise ValueError(f"Invalid secret set name: {args.name}")
+                for k in args.keys:
+                    if not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}", k):
+                        raise ValueError(f"Invalid secret name: {k}")
+                params: dict[str, str] = {}
+                if args.workspace:
+                    params["workspace"] = args.workspace
+                if args.apply:
+                    params["apply"] = "true"
+                q = ("?" + urllib.parse.urlencode(params)) if params else ""
+                req_key = (args.request_key or uuid.uuid4().hex) if args.apply else args.request_key
+                if len(args.keys) == 1:
+                    res = client.call(f"/v1/secret-sets/{args.name}/{args.keys[0]}{q}", "DELETE", None, req_key)
+                else:
+                    body = {"unset": list(args.keys)}
+                    if args.workspace:
+                        body["workspace"] = args.workspace
+                    q_put = "?apply=true" if args.apply else ""
+                    res = client.call(f"/v1/secret-sets/{args.name}{q_put}", "PUT", body, req_key)
+                print(json.dumps(res))
+                return
+            if act == "apply":
+                if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", args.name):
+                    raise ValueError(f"Invalid secret set name: {args.name}")
+                q = "?" + urllib.parse.urlencode({"workspace": args.workspace}) if args.workspace else ""
+                req_key = args.request_key or uuid.uuid4().hex
+                print(json.dumps(client.call(f"/v1/secret-sets/{args.name}/apply{q}", "POST", None, req_key)))
+                return
+            if act == "delete":
+                if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", args.name):
+                    raise ValueError(f"Invalid secret set name: {args.name}")
+                params = {}
+                if args.workspace:
+                    params["workspace"] = args.workspace
+                if args.force:
+                    params["force"] = "true"
+                q = ("?" + urllib.parse.urlencode(params)) if params else ""
+                print(json.dumps(client.call(f"/v1/secret-sets/{args.name}{q}", "DELETE")))
+                return
+            if act in ("attach", "detach"):
+                for sn in args.names:
+                    if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", sn):
+                        raise ValueError(f"Invalid secret set name: {sn}")
+                pid, _ = resolve_target_project(client, args.project, None if args.project else args.directory)
+                if act == "attach" and args.replace:
+                    new_names = list(dict.fromkeys(args.names))
+                else:
+                    cur = client.call(f"/v1/projects/{pid}/secret-sets")
+                    cur_names = [s["name"] for s in (cur.get("secret_sets") or []) if isinstance(s, dict) and s.get("name")]
+                    if act == "attach":
+                        new_names = list(dict.fromkeys([*cur_names, *args.names]))
+                    else:
+                        rm = set(args.names)
+                        new_names = [n for n in cur_names if n not in rm]
+                q = "?apply=true" if args.apply else ""
+                req_key = (args.request_key or uuid.uuid4().hex) if args.apply else args.request_key
+                print(json.dumps(client.call(f"/v1/projects/{pid}/secret-sets{q}", "PUT", {"secret_sets": new_names}, req_key)))
                 return
         if args.action == "image":
             if args.image_action == "publish" and (args.archive is None) == (args.from_docker is None):
@@ -2896,6 +3357,11 @@ def main():
                 if args.wait > 0:
                     from .previews import wait_operation
                     result = wait_operation(client, result, args.wait, stream_logs=True)
+                if config is not None and config.get("waf") is not None:
+                    from .waf_protection import validate_waf_config
+                    waf_res = client.call(base + "/waf", "PUT", validate_waf_config(config["waf"]))
+                    if isinstance(result, dict):
+                        result = {**result, "waf_policy": waf_res}
             elif args.action in ("stop", "resume"):
                 current = client.call(base)
                 result = client.call(base + "/" + args.action, "POST", {"generation": current["generation"]}, args.request_key or uuid.uuid4().hex)
@@ -2952,8 +3418,35 @@ def main():
                     result = client.call(base + "/ai" + query, "DELETE", None, req_key)
                 else:
                     raise ValueError("Unknown ai action")
+            elif args.action == "logs":
+                if args.follow:
+                    try:
+                        follow_logs(
+                            client,
+                            base,
+                            component=args.component,
+                            tail=args.tail,
+                            since=args.since,
+                            previous=args.previous,
+                        )
+                    except KeyboardInterrupt:
+                        pass
+                    return
+                query = build_logs_query(
+                    component=args.component,
+                    tail=args.tail,
+                    since=args.since,
+                    previous=args.previous,
+                )
+                result = fetch_logs_with_retry(client, base + "/logs" + query)
+                if args.raw:
+                    text = result.get("text") if isinstance(result, dict) else ""
+                    if text:
+                        sys.stdout.write(text if text.endswith("\n") else text + "\n")
+                        sys.stdout.flush()
+                    return
             else:
-                result = client.call(base + "/" + args.action + ("?component=" + args.component if args.action == "logs" else ""))
+                result = client.call(base + "/" + args.action)
         print(json.dumps(result, ensure_ascii=False))
         if isinstance(result, dict) and result.get("status") in ("failed", "interrupted"):
             raise SystemExit(2)

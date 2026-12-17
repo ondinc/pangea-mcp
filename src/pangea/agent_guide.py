@@ -78,7 +78,7 @@ Created automatically by `pangea_create_project` / `pangea create --directory .`
 - `pangea_create_project(name, directory?, http_port?, health_path?, persistent_data?, ...)` / `pangea create <name> --directory .` — Creates project and writes `pangea.yaml`.
 - `pangea_deploy_directory(directory, rebuild?, skip_doctor?, strict_doctor?)` / `pangea deploy [dir] [--project <pid>] [--image <ref>] [--wait 300]` — Runs doctor preflight, snapshots source (up to 128 MiB compressed / 256 MiB expanded), builds image, and deploys (or deploys a pre-published project image digest directly when `--image` is passed, without requiring `pangea.yaml` when `--project` is passed).
 - `pangea_publish_image(archive_path?, from_docker?, platform?, project_id?)` / `pangea image publish [<archive.tar> | --from-docker <image>] [--platform linux/amd64|linux/arm64] [--project <pid>]` & `pangea_deploy_image(image, project_id?)` — Automatically normalize any OCI or `docker save` archive (including PAX headers, nested multi-arch indexes, attestation manifests, and uncompressed layers) or export a local Docker image directly via `--from-docker`, stream it to the project registry (up to 2 GiB), and deploy the resulting digest directly.
-- `pangea_get_project(project_id)` / `pangea status` / `pangea_get_logs(project_id)` / `pangea operation <op_id> --logs health` — Inspect readiness, live URLs, and startup failure logs.""",
+- `pangea_get_project(project_id)` / `pangea status` / `pangea_get_logs(project_id, component?, tail?, since?, previous?)` / `pangea logs [--component web] [--tail 200] [--since 15m] [--previous] [--follow] [--raw]` / `pangea_get_operation(operation_id, log_stage="health")` / `pangea operation <op_id> --logs health` — Inspect readiness, live URLs, up to 64 KiB / 500 lines of timestamped runtime logs, previous crash logs, and startup failure logs.""",
     },
     "data": {
         "title": "Persistent /data, Backups & Stateless vs Stateful",
@@ -210,7 +210,7 @@ Reserved read-only variables injected into the container (and `NetworkPolicy/pan
 ### Background Worker Processes (`pangea_set_processes` / `pangea processes`)
 - Available for **stateless** HTTP projects (`persistent_data: false`).
 - Declare up to **12** named background processes, each with **1–32 replicas** (total Pod quota up to 256 per Namespace).
-- Each process spec supports: `args` (command array), `resources` (`cpu_m`, `memory_mib`), `replicas`, `stop_order`, `scratch_mib` (`128–32768`), `termination_grace_seconds`, `environment`, and `service_bindings`.
+- Each process spec supports: `args` (command array), `resources` (`cpu_m`, `memory_mib`), `replicas`, `stop_order`, `rollout` (`"recreate"` default, or `"rolling"` for zero-downtime `RollingUpdate`), `min_ready_seconds` (`0–120`), `scratch_mib` (`128–32768`), `termination_grace_seconds`, `environment`, and `service_bindings`.
 - Pass `processes: {}` (or `pangea processes delete --all`) to remove all background workers.
 
 ### Horizontal Web Autoscaling (`pangea_set_autoscaling` / `pangea autoscaling`)

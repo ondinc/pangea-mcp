@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pangea import cli, doctor, mcp_entry, mcp_server  # noqa: E402
+from pangea import cli, doctor, log_demand, mcp_entry, mcp_server, waf_protection  # noqa: E402
 from pangea.config import Fault  # noqa: E402
 from pangea.generic_http import validate_config  # noqa: E402
 from pangea.self_aliases import validate_slug  # noqa: E402
@@ -31,7 +31,7 @@ class _OfflineClient:
 
 class ClientAndMcpTests(unittest.TestCase):
     def test_server_modules_are_excluded(self) -> None:
-        for server_mod in ("pangea.admin", "pangea.api", "pangea.backend", "pangea.db", "pangea.provisioner"):
+        for server_mod in ("pangea.admin", "pangea.api", "pangea.backend", "pangea.db", "pangea.provisioner", "pangea.secret_sets"):
             with self.assertRaises(ModuleNotFoundError):
                 importlib.import_module(server_mod)
 
@@ -83,7 +83,7 @@ class ClientAndMcpTests(unittest.TestCase):
         self.assertIn("serverInfo", responses[0]["result"])
         tools = responses[1]["result"]["tools"]
         tool_names = {t["name"] for t in tools}
-        self.assertGreaterEqual(len(tools), 80)
+        self.assertGreaterEqual(len(tools), 89)
         for name in (
             "pangea_guide",
             "pangea_check_directory",
@@ -92,6 +92,10 @@ class ClientAndMcpTests(unittest.TestCase):
             "pangea_enable_redis",
             "pangea_enable_ai",
             "pangea_create_session",
+            "pangea_list_secret_sets",
+            "pangea_set_secret_set",
+            "pangea_waf_get",
+            "pangea_waf_set",
         ):
             self.assertIn(name, tool_names)
 
@@ -142,9 +146,10 @@ class ClientAndMcpTests(unittest.TestCase):
             self.assertIs(me["authenticated"], False)
             self.assertEqual(me["sign_in_url"], "https://pangea.host/account")
             self.assertEqual(me["billing_url"], "https://pangea.host/billing")
+            self.assertEqual(me["start_url"], "https://pangea.host/start.md")
             self.assertEqual(me["connect_url"], "https://pangea.host/console/connect")
             self.assertEqual(me["offline_tools"], ["pangea_guide", "pangea_check_directory"])
-            self.assertIn("https://pangea.host/console/connect", me["next_step"])
+            self.assertIn("https://pangea.host/start.md", me["next_step"])
 
             rpc = mcp_server.handle_rpc(
                 client,
@@ -178,6 +183,27 @@ class ClientAndMcpTests(unittest.TestCase):
             sys.argv = old_argv
         self.assertIn(rc, (0, None))
         self.assertIn("Pangea", buf.getvalue())
+
+    def test_log_demand_and_waf_helpers_offline(self) -> None:
+        cutoff = log_demand.parse_since("15m", now=10000.0)
+        self.assertEqual(cutoff, 9100.0)
+        self.assertEqual(
+            log_demand.diff_follow_lines(["line1", "line2"], ["line2", "line3"]),
+            ["line3"],
+        )
+        cfg = waf_protection.validate_waf_config(
+            {
+                "mode": "monitor",
+                "sensitivity": "standard",
+                "protected_paths": ["/api/*"],
+                "bypass_paths": ["/healthz"],
+            }
+        )
+        self.assertEqual(cfg["mode"], "monitor")
+        self.assertEqual(cfg["sensitivity"], "standard")
+        self.assertEqual(cfg["protected_paths"], ["/api/*"])
+        with self.assertRaises(ValueError):
+            waf_protection.validate_waf_config({"mode": "invalid"})
 
 
 if __name__ == "__main__":

@@ -136,12 +136,15 @@ def _tool_definitions(scopes):
         },
         {
             "name": "pangea_get_logs",
-            "description": "Read recent application or process logs (default component: web) for an accessible project.",
+            "description": "Read recent application or process logs (default component: web) for an accessible project. Automatically retries cold observations and surfaces previous crash logs when the current container has restarted empty.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "project_id": {"type": "string", "description": "Project ID (prj_...)"},
                     "component": {"type": "string", "description": "Component name (e.g. web, db, access, or worker name)"},
+                    "tail": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Return only the last N lines (1-500)"},
+                    "since": {"type": "string", "description": "Filter logs since duration (e.g. 15m, 2h, 1d) or RFC3339 timestamp"},
+                    "previous": {"type": "boolean", "description": "Read logs from the previous crashed or restarted container"},
                 },
                 "required": ["project_id"],
                 "additionalProperties": False,
@@ -159,13 +162,13 @@ def _tool_definitions(scopes):
         },
         {
             "name": "pangea_get_operation",
-            "description": "Inspect an operation (op_...) and optionally read its events or build/migration logs.",
+            "description": "Inspect an operation (op_...) and optionally read its events or build/migration/health logs.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "operation_id": {"type": "string", "description": "Operation ID (op_...)"},
                     "include_events": {"type": "boolean"},
-                    "log_stage": {"type": "string", "enum": ["build", "migration"]},
+                    "log_stage": {"type": "string", "enum": ["build", "migration", "health"]},
                 },
                 "required": ["operation_id"],
                 "additionalProperties": False,
@@ -463,6 +466,91 @@ def _tool_definitions(scopes):
                 },
             },
             {
+                "name": "pangea_list_secret_sets",
+                "description": "List workspace-scoped encrypted secret sets, key counts, revisions, and attached projects (never returns plaintext).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "workspace": {"type": "string", "description": "Optional target workspace ID (ws_...)"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_get_secret_set",
+                "description": "Inspect one workspace secret set (entry key names, sha256 prefixes, CI policies, and attached projects).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Secret set name (lowercase letters, digits, hyphens)"},
+                        "workspace": {"type": "string", "description": "Optional target workspace ID (ws_...)"},
+                    },
+                    "required": ["name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_set_secret_set",
+                "description": "Create or update a workspace-scoped encrypted secret set (entries, CI repository allowlist, PR preview flag) and optionally roll out to ready attached apps.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Secret set name (2-63 lowercase letters, digits, or hyphens)"},
+                        "workspace": {"type": "string", "description": "Optional target workspace ID (ws_...)"},
+                        "secrets": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Map of SECRET_NAME to string value"},
+                        "unset": {"type": "array", "items": {"type": "string"}, "description": "Secret variable names to remove"},
+                        "replace": {"type": "boolean", "description": "Replace all existing entries in this set instead of merging"},
+                        "description": {"type": "string", "description": "Optional single-line description"},
+                        "allow_ci_repositories": {"type": "array", "items": {"type": "integer"}, "description": "GitHub numeric repository IDs permitted to inherit this set in CI"},
+                        "allow_pr_previews": {"type": "boolean", "description": "Whether pull_request CI runs from allowed repositories may inherit this set"},
+                        "apply": {"type": "boolean", "description": "Immediately roll out changes to ready attached projects"},
+                    },
+                    "required": ["name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_apply_secret_set",
+                "description": "Roll out a workspace secret set's current encrypted values to all ready attached projects without rebuilding.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Secret set name"},
+                        "workspace": {"type": "string", "description": "Optional target workspace ID (ws_...)"},
+                    },
+                    "required": ["name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_delete_secret_set",
+                "description": "Delete a workspace secret set (pass force=true to detach from projects first).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Secret set name"},
+                        "workspace": {"type": "string", "description": "Optional target workspace ID (ws_...)"},
+                        "force": {"type": "boolean", "description": "Detach from attached projects before deleting"},
+                    },
+                    "required": ["name"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_set_project_secret_sets",
+                "description": "Attach or replace the ordered list of workspace secret sets inherited by an HTTP project (and optionally apply immediately).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Project ID (prj_...)"},
+                        "secret_sets": {"type": "array", "items": {"type": "string"}, "description": "Ordered list of workspace secret set names (empty list detaches all)"},
+                        "apply": {"type": "boolean", "description": "Immediately roll out updated secrets on a ready app"},
+                    },
+                    "required": ["project_id", "secret_sets"],
+                    "additionalProperties": False,
+                },
+            },
+            {
                 "name": "pangea_stop_project",
                 "description": "Explicitly stop a running HTTP app or preview environment (subject to deploy lock).",
                 "inputSchema": {
@@ -671,7 +759,7 @@ def _tool_definitions(scopes):
                     "properties": {
                         "processes": {
                             "type": "object",
-                            "description": "Map of process name -> spec (args, resources, optional replicas 1-32, stop_order, scratch_mib 128-32768, termination_grace_seconds, environment, service_bindings). Pass {} to remove all background processes.",
+                            "description": "Map of process name -> spec (args, resources, optional replicas 1-32, stop_order, rollout 'recreate'|'rolling', min_ready_seconds 0-120, scratch_mib 128-32768, termination_grace_seconds, environment, service_bindings). Pass {} to remove all background processes.",
                         },
                         "project": {"type": "string", "description": "Optional project ID (prj_...) or project name (omit when directory has pangea.yaml)"},
                         "directory": {"type": "string", "description": "Optional local directory containing pangea.yaml"},
@@ -708,6 +796,7 @@ def _tool_definitions(scopes):
                         "github_repository_id": {"type": "integer"},
                         "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Optional non-secret environment overrides (supports {base}, {pr})"},
                         "secrets": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Optional encrypted runtime secrets to sync before deploying"},
+                        "secret_sets": {"type": "array", "items": {"type": "string"}, "description": "Optional workspace secret set names to attach (overrides pangea.yaml)"},
                         "rebuild": {"type": "boolean"},
                         "ttl_stopped_seconds": {"type": "integer", "minimum": 60, "maximum": 31536000},
                         "allow_lab": {"type": "boolean", "description": "Acknowledge disposable-lab capability when targeting a lab workspace"},
@@ -1110,6 +1199,11 @@ def _tool_definitions(scopes):
                 "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "directory": {"type": "string"}}, "additionalProperties": False},
             },
             {
+                "name": "pangea_waf_get",
+                "description": "Read a project's effective edge WAF policy.",
+                "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "directory": {"type": "string"}}, "additionalProperties": False},
+            },
+            {
                 "name": "pangea_get_analytics",
                 "description": "Read cookieless web analytics configuration, share URL, and script embed snippet for an HTTP project.",
                 "inputSchema": {
@@ -1180,6 +1274,28 @@ def _tool_definitions(scopes):
                 "name": "pangea_access_default_set",
                 "description": "Set repository preview default edge access protection policy.",
                 "inputSchema": {"type": "object", "properties": {"github_repository_id": {"type": "integer"}, "workspace": {"type": "string"}, **_pol_props}, "required": ["github_repository_id"], "additionalProperties": False},
+            },
+            {
+                "name": "pangea_waf_set",
+                "description": "Configure edge WAF policy presets (mode, sensitivity, protected_paths, bypass_paths) for a project.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "mode": {"type": "string", "enum": ["protect", "monitor", "off"]},
+                        "sensitivity": {"type": "string", "enum": ["baseline", "standard", "strict"]},
+                        "protected_paths": _list_str,
+                        "bypass_paths": _list_str,
+                        "project": {"type": "string"},
+                        "directory": {"type": "string"},
+                    },
+                    "required": ["mode"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pangea_waf_reset",
+                "description": "Reset a project's edge WAF policy to platform defaults (protect / baseline).",
+                "inputSchema": {"type": "object", "properties": {"project": {"type": "string"}, "directory": {"type": "string"}}, "additionalProperties": False},
             },
             {
                 "name": "pangea_enable_analytics",
@@ -1490,11 +1606,39 @@ def dispatch_tool(client, name, arguments):
                 pass
         return out
     if name == "pangea_get_logs":
+        from .log_demand import LOG_MAX_LINES, parse_since
+
         pid = _require_project_id(args)
         comp = args.get("component") or "web"
         if not isinstance(comp, str) or not COMPONENT_RE.fullmatch(comp):
             raise ValueError("Invalid component name")
-        return client.call(f"/v1/projects/{pid}/logs?component={comp}")
+        params: dict[str, str] = {"component": comp}
+        tail = args.get("tail")
+        if tail is not None:
+            if isinstance(tail, bool) or not isinstance(tail, int) or tail < 1 or tail > LOG_MAX_LINES:
+                raise ValueError(f"tail must be an integer between 1 and {LOG_MAX_LINES}")
+            params["tail"] = str(tail)
+        since = args.get("since")
+        if since is not None:
+            if not isinstance(since, str):
+                raise ValueError("since must be a duration string (e.g. 15m, 2h) or RFC3339 timestamp")
+            parse_since(since)
+            params["since"] = since
+        previous = args.get("previous")
+        if previous is not None:
+            if not isinstance(previous, bool):
+                raise ValueError("previous must be a boolean")
+            if previous:
+                params["previous"] = "true"
+        path = f"/v1/projects/{pid}/logs?" + urllib.parse.urlencode(params)
+        for attempt in range(3):
+            try:
+                return client.call(path)
+            except RuntimeError as exc:
+                if "OBSERVATION_UNAVAILABLE" in str(exc) and attempt < 2:
+                    _sleep(2.5)
+                    continue
+                raise
     if name == "pangea_list_operations":
         pid = _require_project_id(args)
         return client.call(f"/v1/projects/{pid}/operations")
@@ -1507,7 +1651,7 @@ def dispatch_tool(client, name, arguments):
         if args.get("include_events"):
             out["events"] = client.call(f"/v1/operations/{oid}/events")
         stage = args.get("log_stage")
-        if stage in ("build", "migration"):
+        if stage in ("build", "migration", "health"):
             out["logs"] = client.call(f"/v1/operations/{oid}/logs?stage={stage}&offset=0")
         return out
     if name == "pangea_list_secrets":
@@ -1665,6 +1809,80 @@ def dispatch_tool(client, name, arguments):
         if proc is not None:
             body["process"] = proc
         return client.call(f"/v1/projects/{pid}/secrets{query}", "PUT", body, key)
+    if name == "pangea_list_secret_sets":
+        ws = args.get("workspace")
+        q = f"?workspace={urllib.parse.quote(ws)}" if isinstance(ws, str) and ws else ""
+        return client.call(f"/v1/secret-sets{q}")
+    if name == "pangea_get_secret_set":
+        set_name = args.get("name")
+        if not isinstance(set_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", set_name):
+            raise ValueError("name must be 2-63 lowercase letters, digits, or hyphens starting with a letter")
+        ws = args.get("workspace")
+        q = f"?workspace={urllib.parse.quote(ws)}" if isinstance(ws, str) and ws else ""
+        return client.call(f"/v1/secret-sets/{set_name}{q}")
+    if name == "pangea_set_secret_set":
+        _require_deploy_scope(client)
+        set_name = args.get("name")
+        if not isinstance(set_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", set_name):
+            raise ValueError("name must be 2-63 lowercase letters, digits, or hyphens starting with a letter")
+        body: dict = {}
+        if args.get("workspace"):
+            body["workspace"] = args["workspace"]
+        if "secrets" in args and args["secrets"] is not None:
+            secrets_map = args["secrets"]
+            if not isinstance(secrets_map, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in secrets_map.items()):
+                raise ValueError("secrets must be a {KEY: VALUE} string map")
+            for k in secrets_map:
+                if not SECRET_NAME_RE.fullmatch(k):
+                    raise ValueError(f"Invalid secret name: {k}")
+            body["secrets"] = secrets_map
+        if "unset" in args and args["unset"] is not None:
+            unset_list = args["unset"]
+            if not isinstance(unset_list, list) or any(not isinstance(k, str) or not SECRET_NAME_RE.fullmatch(k) for k in unset_list):
+                raise ValueError("unset must be a list of valid secret names")
+            body["unset"] = unset_list
+        if "replace" in args and args["replace"] is not None:
+            body["replace"] = bool(args["replace"])
+        if "description" in args and args["description"] is not None:
+            body["description"] = str(args["description"])
+        if "allow_ci_repositories" in args and args["allow_ci_repositories"] is not None:
+            body["allow_ci_repositories"] = list(args["allow_ci_repositories"])
+        if "allow_pr_previews" in args and args["allow_pr_previews"] is not None:
+            body["allow_pr_previews"] = bool(args["allow_pr_previews"])
+        apply = args.get("apply") is True
+        query = "?apply=true" if apply else ""
+        key = uuid.uuid4().hex if apply else None
+        return client.call(f"/v1/secret-sets/{set_name}{query}", "PUT", body, key)
+    if name == "pangea_apply_secret_set":
+        _require_deploy_scope(client)
+        set_name = args.get("name")
+        if not isinstance(set_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", set_name):
+            raise ValueError("name must be 2-63 lowercase letters, digits, or hyphens starting with a letter")
+        ws = args.get("workspace")
+        q = f"?workspace={urllib.parse.quote(ws)}" if isinstance(ws, str) and ws else ""
+        return client.call(f"/v1/secret-sets/{set_name}/apply{q}", "POST", None, uuid.uuid4().hex)
+    if name == "pangea_delete_secret_set":
+        _require_deploy_scope(client)
+        set_name = args.get("name")
+        if not isinstance(set_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", set_name):
+            raise ValueError("name must be 2-63 lowercase letters, digits, or hyphens starting with a letter")
+        params: dict[str, str] = {}
+        if isinstance(args.get("workspace"), str) and args["workspace"]:
+            params["workspace"] = args["workspace"]
+        if args.get("force") is True:
+            params["force"] = "true"
+        q = ("?" + urllib.parse.urlencode(params)) if params else ""
+        return client.call(f"/v1/secret-sets/{set_name}{q}", "DELETE")
+    if name == "pangea_set_project_secret_sets":
+        _require_deploy_scope(client)
+        pid = _require_project_id(args)
+        set_list = args.get("secret_sets")
+        if not isinstance(set_list, list) or any(not isinstance(s, str) for s in set_list):
+            raise ValueError("secret_sets must be a list of secret set names")
+        apply = args.get("apply") is True
+        query = "?apply=true" if apply else ""
+        key = uuid.uuid4().hex if apply else None
+        return client.call(f"/v1/projects/{pid}/secret-sets{query}", "PUT", {"secret_sets": set_list}, key)
     if name in ("pangea_stop_project", "pangea_resume_project"):
         _require_deploy_scope(client)
         pid = _require_project_id(args)
@@ -2105,6 +2323,11 @@ def dispatch_tool(client, name, arguments):
         disable_alias_arg = args.get("disable_alias")
         if disable_alias_arg is not None and type(disable_alias_arg) is not bool:
             raise ValueError("disable_alias must be a boolean")
+        secret_sets_arg = args.get("secret_sets")
+        if secret_sets_arg is not None and (
+            not isinstance(secret_sets_arg, list) or any(not isinstance(s, str) for s in secret_sets_arg)
+        ):
+            raise ValueError("secret_sets must be a list of secret set names")
         return preview_up(
             client,
             pr=args.get("pr"),
@@ -2128,6 +2351,7 @@ def dispatch_tool(client, name, arguments):
             github_repository_id=args.get("github_repository_id"),
             env_overrides=args.get("env"),
             secrets=args.get("secrets"),
+            secret_sets=secret_sets_arg,
             rebuild=bool(args.get("rebuild", False)),
             ttl_stopped_seconds=args.get("ttl_stopped_seconds"),
             allow_lab=bool(args.get("allow_lab", False)),
@@ -2539,6 +2763,32 @@ def dispatch_tool(client, name, arguments):
     if name == "pangea_access_get":
         pid = _resolve_session_mcp_project(client, args)
         return client.call(f"/v1/projects/{pid}/access")
+    if name == "pangea_waf_get":
+        pid = _resolve_session_mcp_project(client, args)
+        return client.call(f"/v1/projects/{pid}/waf")
+    if name == "pangea_waf_set":
+        _require_deploy_scope(client)
+        pid = _resolve_session_mcp_project(client, args)
+        mode = args.get("mode", "protect")
+        sensitivity = args.get("sensitivity", "baseline")
+        if mode not in ("protect", "monitor", "off"):
+            raise ValueError("mode must be 'protect', 'monitor', or 'off'")
+        if sensitivity not in ("baseline", "standard", "strict"):
+            raise ValueError("sensitivity must be 'baseline', 'standard', or 'strict'")
+        return client.call(
+            f"/v1/projects/{pid}/waf",
+            "PUT",
+            {
+                "mode": mode,
+                "sensitivity": sensitivity,
+                "protected_paths": list(args.get("protected_paths") or []),
+                "bypass_paths": list(args.get("bypass_paths") or []),
+            },
+        )
+    if name == "pangea_waf_reset":
+        _require_deploy_scope(client)
+        pid = _resolve_session_mcp_project(client, args)
+        return client.call(f"/v1/projects/{pid}/waf", "DELETE")
     if name == "pangea_access_set":
         _require_deploy_scope(client)
         pid = _resolve_session_mcp_project(client, args)

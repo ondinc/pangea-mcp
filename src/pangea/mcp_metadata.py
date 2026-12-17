@@ -85,6 +85,15 @@ _TOOL_TITLES: dict[str, str] = {
     "pangea_ci_oidc_delete": "Delete GitHub OIDC CI Trust Policy",
     "pangea_publish_image": "Publish Prebuilt OCI Image to Registry",
     "pangea_deploy_image": "Deploy Published Pangea Registry Image",
+    "pangea_list_secret_sets": "List Workspace Encrypted Secret Sets",
+    "pangea_get_secret_set": "Inspect Workspace Secret Set Metadata",
+    "pangea_set_secret_set": "Create or Update Workspace Secret Set",
+    "pangea_apply_secret_set": "Roll Out Workspace Secret Set to Apps",
+    "pangea_delete_secret_set": "Delete Workspace Encrypted Secret Set",
+    "pangea_set_project_secret_sets": "Attach Workspace Secret Sets to Project",
+    "pangea_waf_get": "Get Declarative Edge WAF Policy",
+    "pangea_waf_set": "Configure Declarative Edge WAF Policy",
+    "pangea_waf_reset": "Reset Edge WAF Policy to Default",
 }
 
 _OFFLINE_READONLY = frozenset({"pangea_guide", "pangea_check_directory"})
@@ -119,6 +128,9 @@ _CLOUD_READONLY = frozenset(
         "pangea_get_analytics",
         "pangea_get_analytics_stats",
         "pangea_get_app_login",
+        "pangea_list_secret_sets",
+        "pangea_get_secret_set",
+        "pangea_waf_get",
     }
 )
 
@@ -138,6 +150,8 @@ _DESTRUCTIVE_IDEMPOTENT = frozenset(
         "pangea_delete_session",
         "pangea_access_token_revoke",
         "pangea_ci_oidc_delete",
+        "pangea_delete_secret_set",
+        "pangea_waf_reset",
     }
 )
 
@@ -198,6 +212,10 @@ _DESCRIPTION_SUFFIXES: dict[str, str] = {
     "pangea_disable_redis": (
         "Disable Managed TLS Redis 7.4 on an app and permanently destroy its dedicated Redis data and namespace "
         "(requires explicit confirmation). Use `pangea_get_redis` to inspect status before disabling."
+    ),
+    "pangea_waf_get": (
+        "Read a project's effective declarative edge WAF policy (mode, sensitivity, protected_paths, and bypass_paths) "
+        "without modifying configuration. Use `pangea_waf_set` to update rules or `pangea_waf_reset` to restore defaults."
     ),
 }
 
@@ -299,6 +317,22 @@ _PROP_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "allowed_domains": "Explicit list of email domains permitted on protected previews.",
         "allow_any_pangea_user": "Set true to allow any signed-in Pangea user on protected previews.",
         "bypass_paths": "URL path prefixes exempt from edge protection on previews.",
+    },
+    "pangea_waf_get": {
+        "project": "Project ID (`prj_...`) or project name (omit when passing `directory`).",
+        "directory": "Local directory containing `pangea.yaml` to resolve the target project.",
+    },
+    "pangea_waf_set": {
+        "mode": "Edge WAF enforcement mode: 'protect' (block), 'monitor' (log only), or 'off'.",
+        "sensitivity": "Detection sensitivity preset: 'baseline', 'standard', or 'strict'.",
+        "protected_paths": "URL path prefixes to strictly protect (up to 20 paths, optional trailing '/*').",
+        "bypass_paths": "URL path prefixes exempted from WAF inspection (up to 30 paths, optional trailing '/*').",
+        "project": "Project ID (`prj_...`) or project name (omit when passing `directory`).",
+        "directory": "Local directory containing `pangea.yaml` to resolve the target project.",
+    },
+    "pangea_waf_reset": {
+        "project": "Project ID (`prj_...`) or project name (omit when passing `directory`).",
+        "directory": "Local directory containing `pangea.yaml` to resolve the target project.",
     },
 }
 

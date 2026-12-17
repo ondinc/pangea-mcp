@@ -272,7 +272,7 @@ def check_directory(
                     tmpl = parsed.get("template")
                     is_preview_only = tmpl == HTTP and "project" not in parsed
                     if is_preview_only:
-                        allowed_preview_top = {"version", "template", "profile", "dockerfile", "http", "preview"}
+                        allowed_preview_top = {"version", "template", "profile", "dockerfile", "secret_sets", "http", "preview"}
                         valid_top = (
                             bool(set(parsed) <= allowed_preview_top)
                             and ("version" not in parsed or parsed.get("version") == 1)
@@ -282,7 +282,7 @@ def check_directory(
                         required_fields = {"version", "endpoint", "workspace", "project", "template", "profile"}
                         if tmpl == HTTP:
                             required_fields.add("http")
-                        optional_fields = {"dockerfile", "preview"} if tmpl == HTTP else set()
+                        optional_fields = {"dockerfile", "secret_sets", "preview"} if tmpl == HTTP else set()
                         valid_top = (
                             required_fields <= set(parsed) <= (required_fields | optional_fields)
                             and parsed.get("version") == 1
@@ -299,6 +299,13 @@ def check_directory(
                         valid_top = False
                     if "preview" in parsed and not isinstance(parsed.get("preview"), dict):
                         valid_top = False
+                    if "secret_sets" in parsed:
+                        try:
+                            from .previews import _validate_yaml_secret_sets
+                            if parsed["secret_sets"] is not None:
+                                _validate_yaml_secret_sets(parsed["secret_sets"], "pangea.yaml secret_sets")
+                        except ValueError as exc:
+                            errors.append({"code": "INVALID_PANGEA_YAML", "message": str(exc)})
                     if not valid_top:
                         errors.append({
                             "code": "INVALID_PANGEA_YAML",
@@ -318,6 +325,12 @@ def check_directory(
                                     })
                                 elif yaml_dockerfile is None:
                                     yaml_dockerfile = preview_sec["dockerfile"]
+                            if "secret_sets" in preview_sec and preview_sec["secret_sets"] is not None:
+                                try:
+                                    from .previews import _validate_yaml_secret_sets
+                                    _validate_yaml_secret_sets(preview_sec["secret_sets"], "pangea.yaml preview.secret_sets")
+                                except ValueError as exc:
+                                    errors.append({"code": "INVALID_PANGEA_YAML", "message": str(exc)})
                             prev_http = preview_sec.get("http")
                             if isinstance(prev_http, dict):
                                 if isinstance(prev_http.get("environment"), dict):

@@ -22,22 +22,24 @@ class _UnconfiguredClient:
                 "scopes": ["deploy", "read", "sessions"],
                 "sign_in_url": "https://pangea.host/account",
                 "billing_url": "https://pangea.host/billing",
+                "start_url": "https://pangea.host/start.md",
                 "connect_url": "https://pangea.host/console/connect",
                 "docs_url": "https://pangea.host/docs",
                 "offline_tools": ["pangea_guide", "pangea_check_directory"],
                 "next_step": (
                     "Not signed in to Pangea yet. Sign in at https://pangea.host/account "
                     "(30+ day GitHub account activates Free Sandbox $0 with no credit card at https://pangea.host/billing), "
-                    "download your 90-day connection file at https://pangea.host/console/connect, and run: "
-                    "pangea login --endpoint https://pangea.host/api/agent --token-file <path>. "
+                    "then follow https://pangea.host/start.md (`pangea login --start`, open the approval link, and run "
+                    "`pangea login --finish`), or run `pangea login` in a terminal, or download a 90-day connection file "
+                    "at https://pangea.host/console/connect for `pangea login --token-file <path>`. "
                     "You can call `pangea_guide` and `pangea_check_directory` offline right away."
                 ),
             }
         raise ValueError(
             "Not signed in to Pangea yet. Activate Free Sandbox ($0, no card with 30+ day GitHub) at "
-            "https://pangea.host/billing, download your 90-day connection file at "
-            "https://pangea.host/console/connect, and run: "
-            "pangea login --endpoint https://pangea.host/api/agent --token-file <path>. "
+            "https://pangea.host/billing, then connect via https://pangea.host/start.md "
+            "(`pangea login --start` -> click Approve -> `pangea login --finish`), run `pangea login`, "
+            "or download a 90-day connection file at https://pangea.host/console/connect. "
             "Offline tools `pangea_guide` and `pangea_check_directory` work immediately without signing in."
         )
 

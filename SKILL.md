@@ -24,23 +24,14 @@ Follow these instructions when helping a user set up, deploy, debug, or ask ques
 If `pangea` is not installed or not authenticated yet:
 
 1. **Account & Plan:** The user signs in at `https://pangea.host/account` (Google or GitHub) and picks a plan at `https://pangea.host/billing` (cardless Free Sandbox via a 30+ day GitHub account, `$0` Stripe card check, or `Mini $9+`).
-2. **Download Connection File:** The user downloads their 90-day connection file from `https://pangea.host/console/connect` (`$HOME/Downloads/pangea-cli-tok_<hex32>.token`).
-3. **Install Verified CLI (Python 3.10+):**
-   - Auto-detect Python `>= 3.10` (`python3.13`, `python3.12`, `python3.11`, `python3.10`, or `python3` checked `>= (3, 10)`).
-   - Download the pinned wheel + `SHA256SUMS` from `https://pangea.host/downloads/cli/...` (redirects disabled), verify SHA-256 and byte count, install into `"$HOME/.local/share/pangea/cli-<version>"`, and create a stable symlink:
-     ```bash
-     mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.local/share/pangea/cli-<version>/bin/pangea" "$HOME/.local/bin/pangea"
-     export PATH="$HOME/.local/bin:$PATH"
-     ```
-4. **Log into Default Profile (`~/.config/pangea/client.json`):**
-   - Run locally without tracing (`chmod 700 "$HOME/.config/pangea"`, `install -m 600 ...`):
-     ```bash
-     pangea login --endpoint 'https://pangea.host/api/agent' --token-file "$HOME/.config/pangea/<filename>"
-     pangea whoami
-     pangea projects
-     ```
-   - This saves to `~/.config/pangea/client.json` automatically (valid for 90 days), so new terminals, chat sessions, and `pangea mcp` stay connected without setting `PANGEA_CLIENT_CONFIG`.
-5. **Permanently Register `pangea mcp`:**
+2. **Zero-Terminal Agent Flow & Browser Approval (Recommended):**
+   - See `https://pangea.host/start.md` for the copy-ready step-by-step flow.
+   - Install if missing and start browser approval without blocking chat:
+     `[ -x ~/.local/bin/pangea ] || curl -fsSL https://pangea.host/install.sh | sh && ~/.local/bin/pangea login --start` (add `--read-only` for inspect-only).
+   - Send the clickable `approval_url` (and `user_code`) in chat and ask the user to click **Approve** and reply `"done"`, then run `~/.local/bin/pangea login --finish`. Never print `device_code`, tokens, `.token` files, or `pending-login.json` contents in chat.
+   - For direct terminal sessions, blocking `~/.local/bin/pangea login` (pass `--no-browser` in headless sessions) also saves a credential (valid for 90 days) directly to `~/.config/pangea/client.json` (`chmod 600`).
+   - Alternative manual fallback: if the user downloaded a connection file from `https://pangea.host/console/connect`, keep `$HOME/Downloads/pangea-cli-tok_<hex32>.token` private, verify the pinned wheel + `SHA256SUMS` from `https://pangea.host/downloads/cli/...` with Python `>= 3.10`, symlink `"$HOME/.local/bin/pangea"`, and run `pangea login --endpoint 'https://pangea.host/api/agent' --token-file "$HOME/.config/pangea/<filename>"`.
+3. **Permanently Register `pangea mcp`:**
    - When your client supports MCP, add `"pangea"` to its MCP config using the **resolved absolute binary path** (e.g. `/Users/<user>/.local/bin/pangea` with `args: ["mcp"]`) so GUI clients without `~/.local/bin` on `PATH` launch it reliably.
 
 ## 3. Conversational Self-Discovery

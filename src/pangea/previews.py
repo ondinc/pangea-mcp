@@ -24,6 +24,7 @@ from .templates import HTTP
 PROJECT_ID_RE = re.compile(r"^prj_[0-9a-f]{32}$")
 PROJECT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 SECRET_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,127}$")
+SECRET_SET_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,62}$")
 RETRYABLE_PROVISION_ERRORS = frozenset((
     "PROVISIONING_FAILED",
     "REGISTRY_CONFIRMATION_PENDING",
@@ -120,6 +121,7 @@ PREVIEW_ALLOWED_KEYS = frozenset({
     "alias",
     "ttl_stopped_seconds",
     "wait_seconds",
+    "secret_sets",
     "http",
 })
 PREVIEW_HTTP_ALLOWED_KEYS = frozenset({
@@ -157,6 +159,25 @@ def _load_repo_yaml(directory: Path | None) -> dict | None:
     return cfg
 
 
+def _validate_yaml_secret_sets(raw, label: str) -> list[str]:
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(f"{label} must be a list of secret set names")
+    if len(raw) > 8:
+        raise ValueError(f"{label} may contain at most 8 secret set names")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not SECRET_SET_NAME_RE.fullmatch(item):
+            raise ValueError(
+                f"{label} entries must be 2-63 lowercase letters, digits, or hyphens starting with a letter"
+            )
+        if item in seen:
+            raise ValueError(f"{label} contains duplicate secret set name {item!r}")
+        seen.add(item)
+        cleaned.append(item)
+    return cleaned
+
+
 def _extract_preview_defaults(cfg: dict | None) -> dict:
     if not isinstance(cfg, dict) or cfg.get("template") != HTTP:
         return {}
@@ -165,6 +186,8 @@ def _extract_preview_defaults(cfg: dict | None) -> dict:
         if not isinstance(cfg["dockerfile"], str) or not cfg["dockerfile"].strip():
             raise ValueError("pangea.yaml dockerfile must be a non-empty string")
         out["top_dockerfile"] = validate_dockerfile_relpath(cfg["dockerfile"])
+    if "secret_sets" in cfg and cfg["secret_sets"] is not None:
+        out["top_secret_sets"] = _validate_yaml_secret_sets(cfg["secret_sets"], "pangea.yaml secret_sets")
     preview = cfg.get("preview")
     if preview is None:
         return out
@@ -209,6 +232,9 @@ def _extract_preview_defaults(cfg: dict | None) -> dict:
         if type(wait_val) is not int or not (0 <= wait_val <= 3600):
             raise ValueError("pangea.yaml preview.wait_seconds must be an integer between 0 and 3600")
         out["wait_seconds"] = wait_val
+
+    if "secret_sets" in preview and preview["secret_sets"] is not None:
+        out["secret_sets"] = _validate_yaml_secret_sets(preview["secret_sets"], "pangea.yaml preview.secret_sets")
 
     if "http" in preview and preview["http"] is not None:
         p_http = preview["http"]
@@ -830,6 +856,7 @@ def preview_up(
     github_repository_id: int | None = None,
     env_overrides: dict[str, str] | None = None,
     secrets: dict[str, str] | None = None,
+    secret_sets: list[str] | tuple[str, ...] | None = None,
     image: str | None = None,
     rebuild: bool = False,
     ttl_stopped_seconds: int | None = None,
@@ -878,6 +905,14 @@ def preview_up(
     effective_alias = alias if alias is not None else preview_cfg.get("alias")
     effective_ttl = ttl_stopped_seconds if ttl_stopped_seconds is not None else preview_cfg.get("ttl_stopped_seconds")
     effective_wait = wait_seconds if wait_seconds is not None else preview_cfg.get("wait_seconds", 300)
+    if secret_sets is not None:
+        effective_secret_sets: list[str] | None = _validate_yaml_secret_sets(list(secret_sets), "secret_sets")
+    elif "secret_sets" in preview_cfg:
+        effective_secret_sets = list(preview_cfg["secret_sets"])
+    elif "top_secret_sets" in preview_cfg:
+        effective_secret_sets = list(preview_cfg["top_secret_sets"])
+    else:
+        effective_secret_sets = None
 
     me = client.call("/v1/me")
     scopes = me.get("scopes") if isinstance(me, dict) and isinstance(me.get("scopes"), list) else []
@@ -957,6 +992,8 @@ def preview_up(
             create_body["github_repository_id"] = int(chosen_repo)
         if expanded_domains:
             create_body["domains"] = expanded_domains
+        if effective_secret_sets:
+            create_body["secret_sets"] = effective_secret_sets
         project = client.call("/v1/projects", "POST", create_body)
         created = True
 
@@ -987,6 +1024,8 @@ def preview_up(
                     retry_body["github_repository_id"] = project["github_repository_id"]
                 if project.get("domains"):
                     retry_body["domains"] = project["domains"]
+                if effective_secret_sets:
+                    retry_body["secret_sets"] = effective_secret_sets
                 project = client.call("/v1/projects", "POST", retry_body)
                 prov = project.get("provisioning")
                 continue
@@ -1008,6 +1047,9 @@ def preview_up(
         stream_logs=stream_logs,
         err_stream=err_stream,
     )
+
+    if effective_secret_sets is not None and not created:
+        client.call(f"/v1/projects/{pid}/secret-sets", "PUT", {"secret_sets": effective_secret_sets})
 
     if secrets:
         client.call(f"/v1/projects/{pid}/secrets", "PUT", {"secrets": secrets})
