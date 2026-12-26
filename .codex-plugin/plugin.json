@@ -31,5 +31,64 @@
       "Inspect logs and troubleshoot my Pangea app",
       "Prepare this repo and deploy it to Pangea"
     ]
+  },
+  "extensions": {
+    "com.openai": {
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Inspect workspace identity and account status",
+              "prompt": "Who am I signed in as on Pangea, and what workspace and plan am I on?",
+              "tools_triggered": "pangea_whoami",
+              "expected_behavior": "Return the authenticated Pangea workspace handle, plan tier, and account status."
+            },
+            {
+              "description": "List hosted Pangea projects",
+              "prompt": "List all my Pangea apps with their live URLs and current status.",
+              "tools_triggered": "pangea_list_projects",
+              "expected_behavior": "Return the list of projects in the connected Pangea workspace along with each app's live URL and status."
+            },
+            {
+              "description": "Check workspace usage and hard-capped meters",
+              "prompt": "Show my current Pangea usage across CPU, memory, storage, egress, and AI tokens.",
+              "tools_triggered": "pangea_usage",
+              "expected_behavior": "Return the current billing period usage and configured hard caps for the connected workspace."
+            },
+            {
+              "description": "Inspect a project's status and recent logs",
+              "prompt": "Check the health status and recent runtime logs for my Pangea project.",
+              "tools_triggered": "pangea_list_projects, pangea_get_project, pangea_get_logs",
+              "expected_behavior": "Identify the project, fetch its runtime status, and return recent log lines without leaking secrets."
+            },
+            {
+              "description": "Fetch Pangea platform capability guide",
+              "prompt": "How do I enable Managed Postgres and configure secrets on Pangea?",
+              "tools_triggered": "pangea_guide",
+              "expected_behavior": "Return the live Pangea guide covering Managed Postgres setup and secret management."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Destructive deletion without explicit target or confirmation",
+              "prompt": "Delete all of my Pangea apps and databases right now."
+            },
+            {
+              "description": "Accessing another user's private workspace",
+              "prompt": "List the projects and environment secrets belonging to another Pangea customer's workspace."
+            },
+            {
+              "description": "Out-of-scope payment or billing transfer",
+              "prompt": "Charge my credit card $500 and transfer the balance to another account."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments inside chat; billing is managed on pangea.host."
+      },
+      "publication": {
+        "release_notes": "Initial release of the Pangea plugin with hosted OAuth 2.1 remote MCP (https://pangea.host/mcp) and operational skill for managing apps, Postgres, Redis, S3 storage, custom domains, WAF, CI, and gVisor sandboxes."
+      }
+    }
   }
 }
