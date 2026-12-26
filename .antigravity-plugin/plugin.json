@@ -1,0 +1,34 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "pangea",
+  "displayName": "Pangea",
+  "version": "0.1.4",
+  "description": "Deploy and manage Dockerfile apps, Managed Postgres, Redis, S3 storage, Shared AI, custom domains, WAF, CI, and gVisor sandboxes on Pangea through one hosted OAuth MCP server.",
+  "logo": "assets/logo.svg",
+  "category": "Cloud",
+  "author": {
+    "name": "Pangea (OND Inc.)",
+    "email": "info@ond-inc.com",
+    "url": "https://pangea.host"
+  },
+  "homepage": "https://pangea.host",
+  "repository": "https://github.com/ondinc/pangea-mcp",
+  "license": "MIT",
+  "keywords": [
+    "pangea",
+    "deploy",
+    "hosting",
+    "docker",
+    "postgres",
+    "redis",
+    "s3",
+    "sandbox",
+    "mcp",
+    "paas"
+  ],
+  "suggestedPrompts": [
+    "List my Pangea apps, their live URLs, and current usage",
+    "Inspect logs and troubleshoot why my Pangea app is unhealthy",
+    "Prepare this repository with a Dockerfile and deploy it to Pangea"
+  ]
+}

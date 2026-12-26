@@ -1,70 +1,51 @@
 ---
 name: pangea
-description: Deploy, inspect, and operate Dockerfile HTTP apps, background workers, Shared AI (LLM & Speech), GitHub Actions CI, PR previews, and ephemeral gVisor sandboxes on Pangea via pangea mcp and the pangea CLI. Use whenever the user wants to host an app on Pangea, configure Pangea features, or ask what Pangea supports.
+description: Deploy, inspect, and operate Dockerfile HTTP apps, background workers, Managed PostgreSQL, Managed Redis, Object Storage (S3), Shared AI (LLM & Speech), Edge WAF, Access Protection, GitHub Actions CI, PR previews, and ephemeral gVisor sandboxes on Pangea. Works remotely via hosted OAuth MCP (https://pangea.host/mcp) and locally via the pangea CLI.
 ---
 
 # Pangea Agent Skill
 
-Follow these instructions when helping a user set up, deploy, debug, or ask questions about **Pangea** (`https://pangea.host`).
+Follow these instructions when helping a user deploy, inspect, configure, debug, or ask questions about **Pangea** (`https://pangea.host`).
 
-## 1. Safety & Trust Guardrails (Always Enforce)
+## 1. Safety & Trust Guardrails
 
-- **Never read, print, paste, or commit secrets:**
-  - Never read `.token` connection files (`$HOME/Downloads/pangea-cli-tok_*.token` or `$HOME/.config/pangea/*.token`) into chat transcripts, tool outputs, logs, or source code. Pass only the file path to `pangea login --token-file ...`.
-  - Never upload `.env` files, private keys, or credentials in build contexts or `Dockerfile` `ARG`s; use `pangea_set_secrets` / `pangea secrets set` (with `--env-file` or `--stdin-json`).
-- **Never invent URLs or claim unverified success:**
-  - Only report a live app URL after `pangea view` (or `pangea_get_project`) confirms `actions.open=true`, `live.status=available`, and `publication.open_url`, and you have actually probed that HTTPS URL (`200`/expected status).
-- **Never disable TLS verification for Shared AI:**
-  - Always verify HTTPS against the injected `PANGEA_AI_CA_PEM` CA bundle. Never pass `verify=False` or `rejectUnauthorized: false`.
-- **Never duplicate projects on transient errors:**
-  - Keep existing `pangea.yaml` and `prj_...` IDs. On interrupted deploys, repeat `pangea deploy . --resume` with unchanged source; never mint a second app to work around `PROJECT_PROVISIONING` or transient errors.
+- **Never leak secrets or tokens:** Never print, paste, or commit `.token` files, Bearer tokens, OAuth codes, `.env` files, private keys, or API keys into chat logs, Docker build contexts, or `Dockerfile` `ARG`s. Use `pangea_set_secrets` / `pangea secrets set` instead.
+- **Never invent live URLs:** Only report an app URL after `pangea_get_project` (or `pangea view`) confirms `actions.open=true`, `live.status=available`, and `publication.open_url`, and verify that URL responds over HTTPS when possible.
+- **Verify TLS for Shared AI:** Always verify HTTPS against `PANGEA_AI_CA_PEM`. Never disable TLS verification.
+- **Do not duplicate apps on transient errors:** Keep existing `prj_...` IDs and `pangea.yaml`. Resume interrupted deploys rather than creating a second project.
 
-## 2. First-Time Setup & 90-Day Credential Flow
+## 2. Hosted Remote MCP (Desktop, Web, Mobile & Remote Agents)
 
-If `pangea` is not installed or not authenticated yet:
+When connected to the hosted Pangea MCP server (`https://pangea.host/mcp`), OAuth 2.1 browser sign-in handles authentication automatically—no local Python, `uv`, or CLI setup is required.
 
-1. **Account & Plan:** The user signs in at `https://pangea.host/account` (Google or GitHub) and picks a plan at `https://pangea.host/billing` (cardless Free Sandbox via a 30+ day GitHub account, `$0` Stripe card check, or `Mini $9+`).
-2. **Zero-Terminal Agent Flow & Browser Approval (Recommended):**
-   - See `https://pangea.host/start.md` for the copy-ready step-by-step flow.
-   - Install if missing and start browser approval without blocking chat:
-     `[ -x ~/.local/bin/pangea ] || curl -fsSL https://pangea.host/install.sh | sh && ~/.local/bin/pangea login --start` (add `--read-only` for inspect-only).
-   - Send the clickable `approval_url` (and `user_code`) in chat and ask the user to click **Approve** and reply `"done"`, then run `~/.local/bin/pangea login --finish`. Never print `device_code`, tokens, `.token` files, or `pending-login.json` contents in chat.
-   - For direct terminal sessions, blocking `~/.local/bin/pangea login` (pass `--no-browser` in headless sessions) also saves a credential (valid for 90 days) directly to `~/.config/pangea/client.json` (`chmod 600`).
-   - Alternative manual fallback: if the user downloaded a connection file from `https://pangea.host/console/connect`, keep `$HOME/Downloads/pangea-cli-tok_<hex32>.token` private, verify the pinned wheel + `SHA256SUMS` from `https://pangea.host/downloads/cli/...` with Python `>= 3.10`, symlink `"$HOME/.local/bin/pangea"`, and run `pangea login --endpoint 'https://pangea.host/api/agent' --token-file "$HOME/.config/pangea/<filename>"`.
-3. **Permanently Register `pangea mcp`:**
-   - When your client supports MCP, add `"pangea"` to its MCP config using the **resolved absolute binary path** (e.g. `/Users/<user>/.local/bin/pangea` with `args: ["mcp"]`) so GUI clients without `~/.local/bin` on `PATH` launch it reliably.
+Use the hosted MCP tools directly for all cloud operations:
+- **Discovery & guides:** `pangea_guide`, `pangea_whoami`, `pangea_list_projects`, `pangea_usage`
+- **Project management & observation:** `pangea_create_project`, `pangea_get_project`, `pangea_get_logs`, `pangea_list_operations`, `pangea_get_operation`, `pangea_stop_project`, `pangea_resume_project`, `pangea_rename_project`, `pangea_delete_project`
+- **Configuration & secrets:** `pangea_list_secrets`, `pangea_set_secrets`, `pangea_delete_secrets`, workspace secret sets, `pangea_set_resources`, `pangea_set_autoscaling`, `pangea_set_processes`, `pangea_set_idle_sleep`
+- **Managed services & AI:** `pangea_enable_postgres`, `pangea_enable_redis`, `pangea_enable_storage`, `pangea_enable_ai` (LLM & Speech)
+- **Domains, security & analytics:** `pangea_set_alias`, `pangea_domain_add`, `pangea_domain_verify`, `pangea_access_set`, `pangea_waf_set`, `pangea_enable_analytics`, `pangea_enable_app_login`
+- **CI/CD & sandboxes:** `pangea_register_ci`, `pangea_ci_jobs`, `pangea_create_session`, `pangea_list_sessions`, `pangea_pause_session`, `pangea_resume_session`
 
-## 3. Conversational Self-Discovery
+On the hosted remote MCP endpoint, always pass an explicit `project` (`prj_...` ID or project name)—never pass `directory`.
 
-Whenever the user asks what Pangea supports, what plans/limits apply, or how to configure a feature:
+## 3. Deploying Local Source Code (Local Shell / CLI)
 
-- Call **`pangea_guide`** (MCP tool) or read **`pangea://guide/<topic>`** (MCP resource).
-- From the shell, run **`pangea guide`** (works offline too).
-- Or consult `https://pangea.host/llms.txt` and `https://pangea.host/llms-full.txt`.
+Local filesystem tools (`pangea_check_directory`, `pangea_deploy_directory`, `pangea_preview_up`, `pangea_export_data`, `pangea_publish_image`) require a local shell:
 
-## 4. Standard App Deployment Workflow
+1. Install if missing:
+   `[ -x ~/.local/bin/pangea ] || curl -fsSL https://pangea.host/install.sh | sh`
+2. Authenticate via non-blocking browser approval:
+   `~/.local/bin/pangea login --start` -> send the clickable `approval_url` (and `user_code`) to the user -> after they click **Approve** and reply `"done"`, run `~/.local/bin/pangea login --finish`.
+   (In direct terminals, blocking `~/.local/bin/pangea login` also works.)
+3. Preflight and deploy:
+   - Check `Dockerfile` (bind `0.0.0.0`, port `1024..65535`, health path `/healthz`, non-root `UID 1000`, read-only rootfs, writable `/tmp`, optional `/data`, clean `.dockerignore`).
+   - Run `~/.local/bin/pangea doctor .`.
+   - Create/link if needed (`pangea init` or `pangea link --project <prj_id>`).
+   - Deploy with `~/.local/bin/pangea deploy . --resume --wait 300`.
+   - Confirm live status via `pangea view --directory .` or `pangea_get_project` and report the verified `https://<app>.pangea.host` URL.
 
-1. **Inspect repo & preflight:**
-   - Check `Dockerfile`, bind address (`0.0.0.0`), port (`1024..65535`, default `8080`), health path (`/healthz`), non-root `UID 1000`, read-only rootfs (write temp files to `/tmp`, durable data to `/data`), and `.dockerignore`.
-   - Run `pangea_check_directory` (or `pangea doctor`).
-2. **Create or link project:**
-   - Check `pangea_whoami` and `pangea_list_projects` first.
-   - If `pangea.yaml` exists, keep its `project` ID; link with `pangea link` if needed.
-   - Otherwise create via `pangea_create_project` or `pangea init --template dockerfile-http-v1 --name <slug> --directory . --http-port <port> --health-path <path> --persistent-data|--no-persistent-data`.
-3. **Secrets & Shared AI (if needed):**
-   - Set runtime secrets with `pangea_set_secrets` / `pangea secrets set`.
-   - Enable Shared AI with `pangea_enable_ai` / `pangea ai enable --apply`. Wire `PANGEA_LLM_BASE_URL`, `PANGEA_LLM_API_KEY`, `PANGEA_LLM_MODEL` (`gemma` default, `qwen`, `default`), `PANGEA_SPEECH_BASE_URL` (supporting `model: "default"` across `tts`, `transcription` [VibeVoice-ASR], and `diarization` [Nemotron-3]), `PANGEA_SPEECH_API_KEY`, and verify TLS with `PANGEA_AI_CA_PEM`. Handle `429` / `503` gracefully without failing `/healthz`.
-4. **Deploy & Verify:**
-   - Run `pangea_deploy_directory` or `pangea deploy . --resume --wait 300`.
-   - Check `pangea view --directory .` (or `pangea_get_project`). Once `actions.open=true` and `live.status=available`, probe the `publication.open_url` (`https://<app>.pangea.host`) with HTTPS and report the verified URL + console link.
+## 4. Docs & Plans
 
-## 5. Additional Platform Features
-
-- **Database Choice & Managed PostgreSQL / Redis (`Mini+`):** Whenever an app needs a database or horizontal scaling, discuss the 3 options with the user first: (1) SQLite on `/data` (`persistent_data: true`, all plans, single replica), (2) self-service **Managed PostgreSQL 17** (`persistent_data: false`, `rollout: "rolling"`, `pangea_enable_postgres` / `pangea postgres enable --apply` on Mini+, injecting `DATABASE_URL` + `PANGEA_POSTGRES_CA_PEM`), or (3) external PostgreSQL via `pangea_set_secrets`. Consult `pangea_guide(topic="postgres")` / `pangea guide postgres` before migrating. For queues/caching/locks on Mini+ stateless rolling apps, enable isolated gVisor+TLS **Managed Redis 7.4** via `pangea_enable_redis` / `pangea redis enable --apply` (injects `REDIS_URL` + `PANGEA_REDIS_CA_PEM`; see `pangea_guide(topic="redis")`).
-- **Workers & Autoscaling (`Mini+`):** `pangea_set_processes` (up to 12 processes x 32 replicas) and `pangea_set_autoscaling` (1–64 replicas, 20–90% CPU) on stateless rolling HTTP apps. If an existing app was created in idle-sleep mode, graduate it in-place first with `pangea_set_idle_sleep(enabled=false)` / `pangea sleep disable` (no need to recreate the project).
-- **Compute & `/tmp` Scratch:** `pangea_set_resources` (`cpu_m`, `memory_mib`, `scratch_mib`, `runtime_class`).
-- **Aliases & Custom Domains:** `pangea_set_alias` (`<slug>.pangea.host`) and `pangea_domain_add` / `verify` (Mini+, up to 5/project).
-- **CI & PR Previews:** Zero-secret Pod-native GitHub Actions (`gvisor` isolated, `PANGEA_CI_TOKEN_FILE`), `pangea_register_ci` (can auto-bind an HTTP app's `github_repository_id` via `link_app_project` / `directory`), `pangea_update_ci_registration`, `pangea_unregister_ci`, CLI `pangea ci-register` / `ci-update` / `ci-unregister` (read GitHub tokens via local `gh auth token` or `chmod 600` file, never chat), `pangea_ci_registration_info` / `pangea_ci_registration` / `pangea_ci_workflows` / `pangea_ci_jobs`, and `pangea preview up/down` / `pangea_preview_up/down` (card-verified Free Sandbox or Mini+).
-- **Ephemeral gVisor Sessions:** `pangea_set_session_pool` (WarmPool ~0.1s checkout, `exec_mode: "builtin"`, `egress_proxies`), `pangea_create_session`, `pangea_pause_session` / `resume`, `pangea_create_session_token` (`pga_ses_...`), and `session_only: true` projects.
-- **Edge Access & Analytics:** `pangea_access_set` / `pangea_access_token_create` / `pangea_access_default_set`, and `pangea_enable_analytics` / `pangea_get_analytics_stats` (cookieless Umami, 90-day retention).
-- **Backups & Export:** `pangea_export_data` (`pangea export`), `pangea_backup_project`, `pangea restore`.
+- Call `pangea_guide` (or read `pangea://guide/<topic>`) for live capability guides.
+- Web references: `https://pangea.host/docs`, `https://pangea.host/llms.txt`, `https://pangea.host/llms-full.txt`, `https://pangea.host/start.md`.
+- Free Sandbox ($0) requires a 30+ day GitHub account (no credit card) or a $0 Stripe card check (which also unlocks CI & PR previews).

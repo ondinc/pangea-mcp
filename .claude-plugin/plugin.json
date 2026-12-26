@@ -1,0 +1,16 @@
+{
+  "name": "pangea",
+  "version": "0.1.4",
+  "description": "Deploy and manage Dockerfile apps, Managed Postgres, Redis, S3 storage, Shared AI, custom domains, WAF, CI, and gVisor sandboxes on Pangea.",
+  "author": {
+    "name": "Pangea (OND Inc.)",
+    "email": "info@ond-inc.com",
+    "url": "https://pangea.host"
+  },
+  "homepage": "https://pangea.host",
+  "repository": "https://github.com/ondinc/pangea-mcp",
+  "license": "MIT",
+  "keywords": ["pangea", "deploy", "hosting", "docker", "postgres", "redis", "s3", "mcp", "paas"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

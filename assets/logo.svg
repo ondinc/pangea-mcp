@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>Pangea</title>
+  <g transform="translate(22 18) scale(1.31)">
+    <path d="M18 3C25 1 27 5 33 4C43 1 54 3 59 12C64 20 59 23 58 28C57 33 64 38 62 47C60 58 51 63 41 63C33 63 32 68 23 67C12 66 3 59 3 48V23C2 12 8 5 18 3Z" fill="#244e3e"/>
+    <text x="32" y="49" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="58" font-weight="700" fill="#d5ebba">p</text>
+  </g>
+</svg>

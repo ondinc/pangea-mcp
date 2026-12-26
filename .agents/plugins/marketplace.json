@@ -1,0 +1,14 @@
+{
+  "name": "pangea-marketplace",
+  "owner": {
+    "name": "Pangea (OND Inc.)",
+    "url": "https://pangea.host"
+  },
+  "plugins": [
+    {
+      "name": "pangea",
+      "source": "./",
+      "description": "Deploy and manage Dockerfile apps, Managed Postgres, Redis, S3 storage, Shared AI, custom domains, WAF, CI, and gVisor sandboxes on Pangea."
+    }
+  ]
+}

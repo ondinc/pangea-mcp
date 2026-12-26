@@ -17,6 +17,7 @@ from .source import snapshot
 from .templates import DEFAULT, HTTP, TEMPLATES
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 PROJECT_ID_RE = re.compile(r"^prj_[0-9a-f]{32}$")
 PROJECT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 OPERATION_ID_RE = re.compile(r"^op_[0-9a-f]{32}$")
@@ -2908,11 +2909,14 @@ def handle_rpc(client, message):
     method = message.get("method")
     msg_id = message.get("id")
     if method == "initialize":
+        params = message.get("params") if isinstance(message.get("params"), dict) else {}
+        req_ver = params.get("protocolVersion")
+        negotiated = req_ver if req_ver in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
         return {
             "jsonrpc": "2.0",
             "id": msg_id,
             "result": {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": negotiated,
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "instructions": agent_guide.MCP_SERVER_INSTRUCTIONS,
                 "serverInfo": {"name": "pangea-mcp", "version": "1.2.0"},
