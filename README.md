@@ -1,3 +1,5 @@
+<!-- mcp-name: io.github.ondinc/pangea-mcp -->
+
 # Pangea Agent Plugin & MCP Server
 
 [![PyPI](https://img.shields.io/pypi/v/pangea-mcp)](https://pypi.org/project/pangea-mcp/)

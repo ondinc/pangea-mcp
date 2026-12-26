@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "pangea",
   "displayName": "Pangea",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Deploy and manage Dockerfile apps, Managed Postgres, Redis, S3 storage, Shared AI, custom domains, WAF, CI, and gVisor sandboxes on Pangea through one hosted OAuth MCP server.",
   "logo": "assets/logo.svg",
   "category": "Cloud",
