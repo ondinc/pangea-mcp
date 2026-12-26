@@ -2,7 +2,20 @@
   "mcpServers": {
     "pangea": {
       "type": "http",
-      "url": "https://pangea.host/mcp"
+      "url": "https://pangea.host/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://pangea.host/oauth/authorize",
+            "tokenUrl": "https://pangea.host/oauth/token",
+            "registrationUrl": "https://pangea.host/oauth/register",
+            "client": {
+              "mode": "dcr"
+            }
+          }
+        }
+      }
     }
   }
 }

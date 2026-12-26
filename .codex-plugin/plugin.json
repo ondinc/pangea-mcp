@@ -15,7 +15,16 @@
   "interface": {
     "displayName": "Pangea",
     "shortDescription": "Deploy Dockerfile apps, DBs, AI & sandboxes on Pangea",
+    "longDescription": "Deploy and manage Dockerfile apps, Managed Postgres, Managed Redis, Garage S3 object storage, Shared AI (Gemma 4 LLM, Qwen3-TTS, speech transcription), custom domains, edge WAF, GitHub CI, and gVisor sandboxes on Pangea through one hosted OAuth 2.1 MCP server.",
+    "developerName": "OND Inc.",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://pangea.host",
+    "privacyPolicyURL": "https://pangea.host/privacy",
+    "termsOfServiceURL": "https://pangea.host/terms",
     "brandColor": "#244e3e",
+    "logo": "./assets/logo.png",
+    "composerIcon": "./assets/logo.png",
     "defaultPrompt": [
       "List my Pangea apps, their live URLs, and current usage",
       "Inspect logs and troubleshoot my Pangea app",
